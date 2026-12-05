@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+
 import '../../core/models/app_user.dart';
 import '../../core/navigation/main_navigation.dart';
 
@@ -19,6 +20,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   late final TextEditingController diseasesController;
   late final TextEditingController medicationsController;
   late final TextEditingController emergencyController;
+  late final TextEditingController heightController;
+  late final TextEditingController weightController;
 
   DateTime? birthDate;
   String gender = '';
@@ -39,6 +42,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     emergencyController =
         TextEditingController(text: user.emergencyContact);
 
+    heightController = TextEditingController(
+      text: user.heightCm?.toString() ?? '',
+    );
+
+    weightController = TextEditingController(
+      text: user.weightKg?.toString() ?? '',
+    );
+
     birthDate = user.birthDate;
     gender = user.gender;
     bloodGroup = user.bloodGroup;
@@ -53,13 +64,59 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     diseasesController.dispose();
     medicationsController.dispose();
     emergencyController.dispose();
+    heightController.dispose();
+    weightController.dispose();
     super.dispose();
+  }
+
+  double? _parseMeasurement(String value) {
+    final normalized = value.trim().replaceAll(',', '.');
+
+    if (normalized.isEmpty) return null;
+
+    return double.tryParse(normalized);
+  }
+
+  String? _validateHeight(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return null;
+    }
+
+    final height = _parseMeasurement(value);
+
+    if (height == null) {
+      return 'Введите корректное значение';
+    }
+
+    if (height < 30 || height > 250) {
+      return 'Укажите рост от 30 до 250 см';
+    }
+
+    return null;
+  }
+
+  String? _validateWeight(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return null;
+    }
+
+    final weight = _parseMeasurement(value);
+
+    if (weight == null) {
+      return 'Введите корректное значение';
+    }
+
+    if (weight < 1 || weight > 500) {
+      return 'Укажите вес от 1 до 500 кг';
+    }
+
+    return null;
   }
 
   Future<void> _selectBirthDate() async {
     final selected = await showDatePicker(
       context: context,
-      initialDate: DateTime(2000),
+      initialDate: birthDate ?? DateTime(2000),
       firstDate: DateTime(1900),
       lastDate: DateTime.now(),
       helpText: 'Выберите дату рождения',
@@ -84,6 +141,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
     final oldUser = AppUserData.instance.user;
 
+    final height = _parseMeasurement(heightController.text);
+    final weight = _parseMeasurement(weightController.text);
+
     AppUserData.instance.updateUser(
       AppUser(
         fullName: nameController.text.trim(),
@@ -97,6 +157,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         chronicDiseases: diseasesController.text.trim(),
         medications: medicationsController.text.trim(),
         emergencyContact: emergencyController.text.trim(),
+        heightCm: height,
+        weightKg: weight,
       ),
     );
 
@@ -112,12 +174,133 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   }
 
   String _dateText() {
-    if (birthDate == null) return 'Выберите дату рождения';
+    if (birthDate == null) {
+      return 'Выберите дату рождения';
+    }
 
     final date = birthDate!;
+
     return '${date.day.toString().padLeft(2, '0')}.'
         '${date.month.toString().padLeft(2, '0')}.'
         '${date.year}';
+  }
+
+  Widget _sectionTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+      ),
+    );
+  }
+
+  Widget _buildBmiPreview() {
+    final colors = Theme.of(context).colorScheme;
+
+    final height = _parseMeasurement(heightController.text);
+    final weight = _parseMeasurement(weightController.text);
+
+    if (height == null || weight == null || height <= 0 || weight <= 0) {
+      return const SizedBox.shrink();
+    }
+
+    if (birthDate == null) {
+      return const SizedBox.shrink();
+    }
+
+
+    // Возраст рассчитываем непосредственно по выбранной дате,
+    // поскольку профиль ещё не сохранён.
+    final now = DateTime.now();
+    var age = now.year - birthDate!.year;
+
+    if (now.month < birthDate!.month ||
+        (now.month == birthDate!.month && now.day < birthDate!.day)) {
+      age--;
+    }
+
+    if (age < 18) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: colors.secondaryContainer,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.info_outline,
+              color: colors.onSecondaryContainer,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Для пользователей младше 18 лет ИМТ оценивается '
+                'по возрастно-половым показателям. '
+                'Взрослые нормы здесь не применяются.',
+                style: TextStyle(
+                  color: colors.onSecondaryContainer,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final heightInMeters = height / 100;
+    final bmi = weight / (heightInMeters * heightInMeters);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.monitor_weight_outlined,
+            size: 30,
+            color: colors.primary,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Ваш ИМТ',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: colors.onPrimaryContainer,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  bmi.toStringAsFixed(1),
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        color: colors.onPrimaryContainer,
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Расчётный показатель. Сам по себе не является диагнозом.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onPrimaryContainer,
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -161,6 +344,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 ],
               ),
             ),
+
             const SizedBox(height: 26),
 
             _sectionTitle('Личная информация'),
@@ -175,9 +359,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 if (value == null || value.trim().isEmpty) {
                   return 'Введите ваше имя';
                 }
+
                 return null;
               },
             ),
+
             const SizedBox(height: 14),
 
             TextFormField(
@@ -188,6 +374,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 prefixIcon: Icon(Icons.phone_outlined),
               ),
             ),
+
             const SizedBox(height: 14),
 
             InkWell(
@@ -201,6 +388,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 child: Text(_dateText()),
               ),
             ),
+
             const SizedBox(height: 14),
 
             DropdownButtonFormField<String>(
@@ -229,6 +417,47 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             ),
 
             const SizedBox(height: 28),
+
+            _sectionTitle('Показатели тела'),
+
+            TextFormField(
+              controller: heightController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Рост',
+                hintText: 'Например, 172',
+                suffixText: 'см',
+                prefixIcon: Icon(Icons.height),
+              ),
+              validator: _validateHeight,
+              onChanged: (_) => setState(() {}),
+            ),
+
+            const SizedBox(height: 14),
+
+            TextFormField(
+              controller: weightController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Вес',
+                hintText: 'Например, 65,5',
+                suffixText: 'кг',
+                prefixIcon: Icon(Icons.monitor_weight_outlined),
+              ),
+              validator: _validateWeight,
+              onChanged: (_) => setState(() {}),
+            ),
+
+            const SizedBox(height: 14),
+
+            _buildBmiPreview(),
+
+            const SizedBox(height: 28),
+
             _sectionTitle('Медицинская информация'),
 
             DropdownButtonFormField<String>(
@@ -238,10 +467,22 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 prefixIcon: Icon(Icons.bloodtype_outlined),
               ),
               items: const [
-                DropdownMenuItem(value: 'I (O)', child: Text('I (O)')),
-                DropdownMenuItem(value: 'II (A)', child: Text('II (A)')),
-                DropdownMenuItem(value: 'III (B)', child: Text('III (B)')),
-                DropdownMenuItem(value: 'IV (AB)', child: Text('IV (AB)')),
+                DropdownMenuItem(
+                  value: 'I (O)',
+                  child: Text('I (O)'),
+                ),
+                DropdownMenuItem(
+                  value: 'II (A)',
+                  child: Text('II (A)'),
+                ),
+                DropdownMenuItem(
+                  value: 'III (B)',
+                  child: Text('III (B)'),
+                ),
+                DropdownMenuItem(
+                  value: 'IV (AB)',
+                  child: Text('IV (AB)'),
+                ),
                 DropdownMenuItem(
                   value: 'Не знаю',
                   child: Text('Не знаю'),
@@ -251,6 +492,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 setState(() => bloodGroup = value ?? '');
               },
             ),
+
             const SizedBox(height: 14),
 
             DropdownButtonFormField<String>(
@@ -260,14 +502,24 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 prefixIcon: Icon(Icons.water_drop_outlined),
               ),
               items: const [
-                DropdownMenuItem(value: 'Положительный', child: Text('Положительный')),
-                DropdownMenuItem(value: 'Отрицательный', child: Text('Отрицательный')),
-                DropdownMenuItem(value: 'Не знаю', child: Text('Не знаю')),
+                DropdownMenuItem(
+                  value: 'Положительный',
+                  child: Text('Положительный'),
+                ),
+                DropdownMenuItem(
+                  value: 'Отрицательный',
+                  child: Text('Отрицательный'),
+                ),
+                DropdownMenuItem(
+                  value: 'Не знаю',
+                  child: Text('Не знаю'),
+                ),
               ],
               onChanged: (value) {
                 setState(() => rhesusFactor = value ?? '');
               },
             ),
+
             const SizedBox(height: 14),
 
             TextField(
@@ -280,6 +532,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 alignLabelWithHint: true,
               ),
             ),
+
             const SizedBox(height: 14),
 
             TextField(
@@ -292,6 +545,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 alignLabelWithHint: true,
               ),
             ),
+
             const SizedBox(height: 14),
 
             TextField(
@@ -306,6 +560,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             ),
 
             const SizedBox(height: 28),
+
             _sectionTitle('Экстренная информация'),
 
             TextField(
@@ -319,6 +574,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             ),
 
             const SizedBox(height: 12),
+
             Text(
               'Медицинские сведения заполняются добровольно. '
               'Указывайте только достоверную информацию. '
@@ -330,6 +586,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             ),
 
             const SizedBox(height: 24),
+
             SizedBox(
               height: 54,
               child: FilledButton(
@@ -342,17 +599,4 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       ),
     );
   }
-
-  Widget _sectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-      ),
-    );
-  }
 }
-

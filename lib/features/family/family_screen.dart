@@ -1,6 +1,10 @@
 
 import 'package:flutter/material.dart';
 
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/section_header.dart';
+import '../../shared/widgets/status_badge.dart';
+
 class FamilyScreen extends StatefulWidget {
   const FamilyScreen({super.key});
 
@@ -41,107 +45,171 @@ class _FamilyScreenState extends State<FamilyScreen> {
       builder: (_) => const _AddMemberSheet(),
     );
 
-    if (result != null) {
-      setState(() => members.add(result));
+    if (!mounted || result == null) return;
+
+    setState(() {
+      members.add(result);
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Профиль «${result.name}» добавлен'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _showMemberActions(_FamilyMember member) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (sheetContext) {
+        final colors = Theme.of(sheetContext).colorScheme;
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  member.name,
+                  style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Профиль участника семьи',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                ListTile(
+                  leading: const Icon(Icons.edit_outlined),
+                  title: const Text('Редактировать'),
+                  onTap: () {
+                    Navigator.pop(sheetContext, 'edit');
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(
+                    Icons.delete_outline,
+                    color: Colors.red,
+                  ),
+                  title: const Text(
+                    'Удалить профиль',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext, 'delete');
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (!mounted || action == null) return;
+
+    if (action == 'edit') {
+      _showMessage(
+        'Редактирование профилей будет добавлено позже',
+      );
+    } else if (action == 'delete') {
+      await _confirmDelete(member);
     }
+  }
+
+  Future<void> _confirmDelete(_FamilyMember member) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Удалить профиль?'),
+          content: Text(
+            'Профиль «${member.name}» будет удалён из семейного списка.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Удалить'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!mounted || confirmed != true) return;
+
+    setState(() {
+      members.remove(member);
+    });
+
+    _showMessage('Профиль удалён');
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
 
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
-          Text(
-            'Семья',
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
+          const SectionHeader(
+            title: 'Семья',
+            subtitle: 'Заботьтесь о здоровье близких в одном месте',
           ),
-          const SizedBox(height: 8),
-          Text(
-            'Заботьтесь о здоровье близких в одном месте',
-            style: TextStyle(
-              color: colors.onSurfaceVariant,
-              height: 1.4,
-            ),
-          ),
+
           const SizedBox(height: 24),
 
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: colors.primary,
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(
-                  Icons.family_restroom_outlined,
-                  color: Colors.white,
-                  size: 32,
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Семейное здоровье',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'У вас ${members.length} профиля. '
-                  'Добавляйте близких, чтобы следить за их обследованиями и вакцинацией.',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    _stat('${members.length}', 'Участника'),
-                    const SizedBox(width: 30),
-                    _stat('0', 'Напоминаний'),
-                  ],
-                ),
-              ],
-            ),
-          ),
+          _buildFamilySummary(context),
 
           const SizedBox(height: 28),
 
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Семейные профили',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              Text(
-                '${members.length}',
-                style: TextStyle(
-                  color: colors.primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          ...members.map(
-            (member) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _memberCard(context, member),
+          SectionHeader(
+            title: 'Семейные профили',
+            subtitle: 'Участники вашей семьи',
+            trailing: StatusBadge(
+              label: '${members.length}',
+              color: colors.primary,
+              icon: Icons.people_outline,
             ),
           ),
+
+          const SizedBox(height: 14),
+
+          if (members.isEmpty)
+            _buildEmptyState(context)
+          else
+            ...members.map(
+              (member) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _memberCard(context, member),
+              ),
+            ),
 
           const SizedBox(height: 8),
 
@@ -156,35 +224,59 @@ class _FamilyScreenState extends State<FamilyScreen> {
 
           const SizedBox(height: 24),
 
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: colors.secondaryContainer.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(18),
+          _buildPrivacyNotice(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFamilySummary(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return AppCard(
+      padding: const EdgeInsets.all(20),
+      borderRadius: 22,
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.family_restroom_outlined,
+            color: Colors.white,
+            size: 32,
+          ),
+
+          const SizedBox(height: 14),
+
+          const Text(
+            'Семейное здоровье',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.info_outline,
-                  color: colors.primary,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Создавая семейные профили, вы сможете '
-                    'отдельно хранить медицинскую информацию каждого близкого. '
-                    'Учитывайте согласие совершеннолетних участников '
-                    'на обработку их персональных данных.',
-                    style: TextStyle(
-                      color: colors.onSurfaceVariant,
-                      height: 1.5,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            'У вас ${members.length} ${_memberWord(members.length)}. '
+            'Добавляйте близких, чтобы вести их медицинские профили.',
+            style: const TextStyle(
+              color: Colors.white,
+              height: 1.5,
             ),
+          ),
+
+          const SizedBox(height: 18),
+
+          Row(
+            children: [
+              _stat('${members.length}', 'Участника'),
+              const SizedBox(width: 30),
+              _stat('0', 'Напоминаний'),
+            ],
           ),
         ],
       ),
@@ -217,13 +309,14 @@ class _FamilyScreenState extends State<FamilyScreen> {
   Widget _memberCard(BuildContext context, _FamilyMember member) {
     final colors = Theme.of(context).colorScheme;
 
-    return Container(
+    return AppCard(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: colors.outlineVariant),
-      ),
+      borderRadius: 18,
+      onTap: () {
+        _showMessage(
+          'Подробный профиль участника будет добавлен позже',
+        );
+      },
       child: Row(
         children: [
           CircleAvatar(
@@ -235,7 +328,9 @@ class _FamilyScreenState extends State<FamilyScreen> {
               size: 28,
             ),
           ),
+
           const SizedBox(width: 14),
+
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -247,79 +342,136 @@ class _FamilyScreenState extends State<FamilyScreen> {
                     fontSize: 15,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${member.relation} • ${member.age}',
-                  style: TextStyle(
-                    color: colors.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        member.relation,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      ' • ',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    Flexible(
+                      child: Text(
+                        member.age,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
+
           IconButton(
-            onPressed: () {
-              showModalBottomSheet(
-                context: context,
-                showDragHandle: true,
-                builder: (sheetContext) => SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          member.name,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Профиль участника семьи',
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                        ListTile(
-                          leading: const Icon(Icons.edit_outlined),
-                          title: const Text('Редактировать'),
-                          onTap: () {
-                            Navigator.pop(sheetContext);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Редактирование будет добавлено позже',
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(
-                            Icons.delete_outline,
-                            color: Colors.red,
-                          ),
-                          title: const Text(
-                            'Удалить профиль',
-                            style: TextStyle(color: Colors.red),
-                          ),
-                          onTap: () {
-                            Navigator.pop(sheetContext);
-                            setState(() => members.remove(member));
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
+            tooltip: 'Действия с профилем',
+            onPressed: () => _showMemberActions(member),
             icon: const Icon(Icons.more_vert),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return AppCard(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 20,
+        vertical: 28,
+      ),
+      child: Column(
+        children: [
+          Icon(
+            Icons.family_restroom_outlined,
+            size: 42,
+            color: colors.onSurfaceVariant,
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Пока нет семейных профилей',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Добавьте близкого человека, чтобы вести '
+            'его медицинскую информацию отдельно.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrivacyNotice(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return AppCard(
+      padding: const EdgeInsets.all(18),
+      backgroundColor: colors.secondaryContainer.withValues(
+        alpha: 0.55,
+      ),
+      borderColor: colors.secondaryContainer.withValues(
+        alpha: 0.2,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.info_outline,
+            color: colors.primary,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Создавая семейные профили, вы сможете отдельно '
+              'хранить медицинскую информацию каждого близкого. '
+              'Учитывайте согласие совершеннолетних участников '
+              'на обработку их персональных данных.',
+              style: TextStyle(
+                color: colors.onSurfaceVariant,
+                height: 1.5,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _memberWord(int count) {
+    if (count % 10 == 1 && count % 100 != 11) {
+      return 'профиль';
+    }
+
+    if ([2, 3, 4].contains(count % 10) &&
+        ![12, 13, 14].contains(count % 100)) {
+      return 'профиля';
+    }
+
+    return 'профилей';
   }
 }
 
@@ -347,10 +499,23 @@ class _AddMemberSheet extends StatefulWidget {
 }
 
 class _AddMemberSheetState extends State<_AddMemberSheet> {
-  final nameController = TextEditingController();
-  final ageController = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+
+  final TextEditingController nameController =
+      TextEditingController();
+
+  final TextEditingController ageController =
+      TextEditingController();
 
   String relation = 'Ребёнок';
+
+  final List<String> relations = [
+    'Ребёнок',
+    'Мама',
+    'Папа',
+    'Супруг/супруга',
+    'Другой родственник',
+  ];
 
   @override
   void dispose() {
@@ -360,15 +525,12 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
   }
 
   void _save() {
-    final name = nameController.text.trim();
-    final age = ageController.text.trim();
-
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Введите имя участника')),
-      );
+    if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
+
+    final name = nameController.text.trim();
+    final age = ageController.text.trim();
 
     Navigator.pop(
       context,
@@ -384,7 +546,8 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -399,62 +562,104 @@ class _AddMemberSheetState extends State<_AddMemberSheet> {
           top: Radius.circular(24),
         ),
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Новый семейный профиль',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SectionHeader(
+                  title: 'Новый семейный профиль',
+                  subtitle: 'Добавьте информацию о близком человеке',
+                ),
+
+                const SizedBox(height: 20),
+
+                AppCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      TextFormField(
+                        controller: nameController,
+                        textCapitalization:
+                            TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          labelText: 'Имя и фамилия *',
+                          prefixIcon: Icon(Icons.person_outline),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Введите имя участника';
+                          }
+
+                          if (value.trim().length < 2) {
+                            return 'Имя слишком короткое';
+                          }
+
+                          return null;
+                        },
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      DropdownButtonFormField<String>(
+                        initialValue: relation,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Кем приходится',
+                          prefixIcon: Icon(
+                            Icons.family_restroom_outlined,
+                          ),
+                        ),
+                        items: relations.map((item) {
+                          return DropdownMenuItem(
+                            value: item,
+                            child: Text(
+                              item,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() {
+                              relation = value;
+                            });
+                          }
+                        },
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      TextFormField(
+                        controller: ageController,
+                        keyboardType: TextInputType.text,
+                        decoration: const InputDecoration(
+                          labelText: 'Возраст',
+                          hintText: 'Например, 8 лет',
+                          prefixIcon: Icon(Icons.cake_outlined),
+                        ),
+                      ),
+                    ],
                   ),
-            ),
-            const SizedBox(height: 20),
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(
-                labelText: 'Имя и фамилия',
-                prefixIcon: Icon(Icons.person_outline),
-              ),
-            ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
-              initialValue: relation,
-              decoration: const InputDecoration(
-                labelText: 'Кем приходится',
-                prefixIcon: Icon(Icons.family_restroom_outlined),
-              ),
-              items: const [
-                DropdownMenuItem(value: 'Ребёнок', child: Text('Ребёнок')),
-                DropdownMenuItem(value: 'Мама', child: Text('Мама')),
-                DropdownMenuItem(value: 'Папа', child: Text('Папа')),
-                DropdownMenuItem(value: 'Супруг/супруга', child: Text('Супруг/супруга')),
-                DropdownMenuItem(value: 'Другой родственник', child: Text('Другой родственник')),
+                ),
+
+                const SizedBox(height: 22),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: FilledButton(
+                    onPressed: _save,
+                    child: const Text('Добавить'),
+                  ),
+                ),
               ],
-              onChanged: (value) {
-                setState(() => relation = value ?? 'Ребёнок');
-              },
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: ageController,
-              decoration: const InputDecoration(
-                labelText: 'Возраст',
-                hintText: 'Например, 8 лет',
-                prefixIcon: Icon(Icons.cake_outlined),
-              ),
-            ),
-            const SizedBox(height: 22),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: FilledButton(
-                onPressed: _save,
-                child: const Text('Добавить'),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

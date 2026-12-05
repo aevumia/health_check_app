@@ -1,6 +1,10 @@
 
 import 'package:flutter/material.dart';
 
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/section_header.dart';
+import '../../shared/widgets/status_badge.dart';
+
 class AddExaminationScreen extends StatefulWidget {
   final String? initialTitle;
   final String? initialCategory;
@@ -21,10 +25,13 @@ class _AddExaminationScreenState
   final _formKey = GlobalKey<FormState>();
 
   late final TextEditingController _titleController;
+
   final TextEditingController _doctorController =
       TextEditingController();
+
   final TextEditingController _clinicController =
       TextEditingController();
+
   final TextEditingController _notesController =
       TextEditingController();
 
@@ -94,11 +101,11 @@ class _AddExaminationScreenState
       },
     );
 
-    if (pickedDate != null) {
-      setState(() {
-        _selectedDate = pickedDate;
-      });
-    }
+    if (!mounted || pickedDate == null) return;
+
+    setState(() {
+      _selectedDate = pickedDate;
+    });
   }
 
   void _saveExamination() {
@@ -129,6 +136,28 @@ class _AddExaminationScreenState
     Navigator.pop(context, result);
   }
 
+  Color _statusColor() {
+    switch (_selectedStatus) {
+      case 'Выполнено':
+        return const Color(0xFF247C69);
+      case 'Просрочено':
+        return const Color(0xFFD96B6B);
+      default:
+        return const Color(0xFF6594C7);
+    }
+  }
+
+  IconData _statusIcon() {
+    switch (_selectedStatus) {
+      case 'Выполнено':
+        return Icons.check_circle_outline;
+      case 'Просрочено':
+        return Icons.warning_amber_rounded;
+      default:
+        return Icons.event_available_outlined;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -144,8 +173,6 @@ class _AddExaminationScreenState
             fontSize: 19,
           ),
         ),
-        backgroundColor: colors.surface,
-        elevation: 0,
       ),
       body: SafeArea(
         child: Form(
@@ -155,187 +182,262 @@ class _AddExaminationScreenState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildIntro(theme),
+                const SectionHeader(
+                  title: 'Добавьте обследование',
+                  subtitle:
+                      'Заполните информацию, чтобы сохранить '
+                      'обследование в своём плане здоровья.',
+                ),
+
                 const SizedBox(height: 26),
 
-                _buildSectionTitle(
-                  theme,
-                  'Основная информация',
-                  'Обязательные поля',
-                ),
-                const SizedBox(height: 16),
-
-                _buildLabel(theme, 'Название обследования *'),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _titleController,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: _inputDecoration(
-                    theme,
-                    hint: 'Например, общий анализ крови',
-                    icon: Icons.medical_information_outlined,
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Введите название обследования';
-                    }
-                    if (value.trim().length < 2) {
-                      return 'Название слишком короткое';
-                    }
-                    return null;
-                  },
+                const SectionHeader(
+                  title: 'Основная информация',
+                  subtitle: 'Обязательные поля',
                 ),
 
-                const SizedBox(height: 18),
-                _buildLabel(theme, 'Категория *'),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedCategory,
-                  isExpanded: true,
-                  decoration: _inputDecoration(
-                    theme,
-                    hint: 'Выберите категорию',
-                    icon: Icons.category_outlined,
-                  ),
-                  items: _categories.map((category) {
-                    return DropdownMenuItem(
-                      value: category,
-                      child: Text(
-                        category,
-                        overflow: TextOverflow.ellipsis,
+                const SizedBox(height: 14),
+
+                AppCard(
+                  padding: const EdgeInsets.all(17),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildLabel(
+                        theme,
+                        'Название обследования *',
                       ),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() {
-                        _selectedCategory = value;
-                      });
-                    }
-                  },
+                      const SizedBox(height: 8),
+
+                      TextFormField(
+                        controller: _titleController,
+                        textCapitalization:
+                            TextCapitalization.sentences,
+                        decoration: _inputDecoration(
+                          theme,
+                          hint: 'Например, общий анализ крови',
+                          icon: Icons.medical_information_outlined,
+                        ),
+                        validator: (value) {
+                          if (value == null ||
+                              value.trim().isEmpty) {
+                            return 'Введите название обследования';
+                          }
+
+                          if (value.trim().length < 2) {
+                            return 'Название слишком короткое';
+                          }
+
+                          return null;
+                        },
+                      ),
+
+                      const SizedBox(height: 18),
+
+                      _buildLabel(theme, 'Категория *'),
+                      const SizedBox(height: 8),
+
+                      DropdownButtonFormField<String>(
+                        initialValue: _selectedCategory,
+                        isExpanded: true,
+                        decoration: _inputDecoration(
+                          theme,
+                          hint: 'Выберите категорию',
+                          icon: Icons.category_outlined,
+                        ),
+                        items: _categories.map((category) {
+                          return DropdownMenuItem(
+                            value: category,
+                            child: Text(
+                              category,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() {
+                              _selectedCategory = value;
+                            });
+                          }
+                        },
+                      ),
+                    ],
+                  ),
                 ),
 
                 const SizedBox(height: 26),
-                _buildSectionTitle(
-                  theme,
-                  'Дата и статус',
-                  'Когда планируется обследование',
-                ),
-                const SizedBox(height: 16),
 
-                _buildLabel(theme, 'Дата обследования *'),
-                const SizedBox(height: 8),
-                InkWell(
-                  borderRadius: BorderRadius.circular(15),
-                  onTap: _selectDate,
-                  child: InputDecorator(
-                    decoration: _inputDecoration(
-                      theme,
-                      hint: 'Выберите дату',
-                      icon: Icons.calendar_month_outlined,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _selectedDate == null
-                                ? 'Выберите дату'
-                                : _formatDate(_selectedDate!),
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: _selectedDate == null
-                                  ? colors.onSurfaceVariant
-                                  : colors.onSurface,
-                            ),
+                const SectionHeader(
+                  title: 'Дата и статус',
+                  subtitle: 'Когда планируется обследование',
+                ),
+
+                const SizedBox(height: 14),
+
+                AppCard(
+                  padding: const EdgeInsets.all(17),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildLabel(theme, 'Дата обследования *'),
+                      const SizedBox(height: 8),
+
+                      InkWell(
+                        borderRadius: BorderRadius.circular(15),
+                        onTap: _selectDate,
+                        child: InputDecorator(
+                          decoration: _inputDecoration(
+                            theme,
+                            hint: 'Выберите дату',
+                            icon: Icons.calendar_month_outlined,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _selectedDate == null
+                                      ? 'Выберите дату'
+                                      : _formatDate(_selectedDate!),
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: _selectedDate == null
+                                        ? colors.onSurfaceVariant
+                                        : colors.onSurface,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ],
                           ),
                         ),
-                        Icon(
-                          Icons.keyboard_arrow_down,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                      ),
 
-                const SizedBox(height: 18),
-                _buildLabel(theme, 'Статус *'),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedStatus,
-                  isExpanded: true,
-                  decoration: _inputDecoration(
-                    theme,
-                    hint: 'Выберите статус',
-                    icon: Icons.flag_outlined,
+                      const SizedBox(height: 18),
+
+                      _buildLabel(theme, 'Статус *'),
+                      const SizedBox(height: 8),
+
+                      DropdownButtonFormField<String>(
+                        initialValue: _selectedStatus,
+                        isExpanded: true,
+                        decoration: _inputDecoration(
+                          theme,
+                          hint: 'Выберите статус',
+                          icon: Icons.flag_outlined,
+                        ),
+                        items: _statuses.map((status) {
+                          return DropdownMenuItem(
+                            value: status,
+                            child: Text(status),
+                          );
+                        }).toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() {
+                              _selectedStatus = value;
+                            });
+                          }
+                        },
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      Row(
+                        children: [
+                          Text(
+                            'Выбранный статус:',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          StatusBadge(
+                            label: _selectedStatus,
+                            color: _statusColor(),
+                            backgroundColor:
+                                _statusColor().withValues(alpha: 0.12),
+                            icon: _statusIcon(),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  items: _statuses.map((status) {
-                    return DropdownMenuItem(
-                      value: status,
-                      child: Text(status),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() {
-                        _selectedStatus = value;
-                      });
-                    }
-                  },
                 ),
 
                 const SizedBox(height: 26),
-                _buildSectionTitle(
-                  theme,
-                  'Дополнительная информация',
-                  'Можно заполнить позже',
-                ),
-                const SizedBox(height: 16),
 
-                _buildLabel(theme, 'Врач или специалист'),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _doctorController,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: _inputDecoration(
-                    theme,
-                    hint: 'ФИО врача',
-                    icon: Icons.person_outline,
+                const SectionHeader(
+                  title: 'Дополнительная информация',
+                  subtitle: 'Эти поля можно заполнить позже',
+                ),
+
+                const SizedBox(height: 14),
+
+                AppCard(
+                  padding: const EdgeInsets.all(17),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildLabel(theme, 'Врач или специалист'),
+                      const SizedBox(height: 8),
+
+                      TextFormField(
+                        controller: _doctorController,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: _inputDecoration(
+                          theme,
+                          hint: 'ФИО врача',
+                          icon: Icons.person_outline,
+                        ),
+                      ),
+
+                      const SizedBox(height: 18),
+
+                      _buildLabel(theme, 'Медицинское учреждение'),
+                      const SizedBox(height: 8),
+
+                      TextFormField(
+                        controller: _clinicController,
+                        textCapitalization:
+                            TextCapitalization.sentences,
+                        decoration: _inputDecoration(
+                          theme,
+                          hint: 'Название клиники или лаборатории',
+                          icon: Icons.local_hospital_outlined,
+                        ),
+                      ),
+
+                      const SizedBox(height: 18),
+
+                      _buildLabel(theme, 'Заметки'),
+                      const SizedBox(height: 8),
+
+                      TextFormField(
+                        controller: _notesController,
+                        textCapitalization:
+                            TextCapitalization.sentences,
+                        minLines: 4,
+                        maxLines: 6,
+                        decoration: _inputDecoration(
+                          theme,
+                          hint: 'Дополнительная информация...',
+                          icon: Icons.notes_outlined,
+                        ).copyWith(
+                          alignLabelWithHint: true,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
 
-                const SizedBox(height: 18),
-                _buildLabel(theme, 'Медицинское учреждение'),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _clinicController,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: _inputDecoration(
-                    theme,
-                    hint: 'Название клиники или лаборатории',
-                    icon: Icons.local_hospital_outlined,
-                  ),
-                ),
+                const SizedBox(height: 20),
 
-                const SizedBox(height: 18),
-                _buildLabel(theme, 'Заметки'),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _notesController,
-                  textCapitalization: TextCapitalization.sentences,
-                  minLines: 4,
-                  maxLines: 6,
-                  decoration: _inputDecoration(
-                    theme,
-                    hint: 'Дополнительная информация...',
-                    icon: Icons.notes_outlined,
-                  ).copyWith(
-                    alignLabelWithHint: true,
-                  ),
-                ),
-
-                const SizedBox(height: 24),
                 _buildHint(theme),
+
                 const SizedBox(height: 28),
 
                 SizedBox(
@@ -360,6 +462,7 @@ class _AddExaminationScreenState
                 ),
 
                 const SizedBox(height: 12),
+
                 SizedBox(
                   width: double.infinity,
                   height: 48,
@@ -373,56 +476,6 @@ class _AddExaminationScreenState
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildIntro(ThemeData theme) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Добавьте обследование',
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontSize: 25,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Заполните информацию, чтобы сохранить '
-          'обследование в своём плане здоровья.',
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-            height: 1.5,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSectionTitle(
-    ThemeData theme,
-    String title,
-    String subtitle,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          subtitle,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
     );
   }
 
@@ -491,20 +544,21 @@ class _AddExaminationScreenState
   }
 
   Widget _buildHint(ThemeData theme) {
-    return Container(
+    final colors = theme.colorScheme;
+
+    return AppCard(
       padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: const Color(0xFFDDF0E9).withValues(
-          alpha: theme.brightness == Brightness.dark ? 0.12 : 0.8,
-        ),
-        borderRadius: BorderRadius.circular(16),
+      borderRadius: 16,
+      backgroundColor: colors.primaryContainer.withValues(
+        alpha: theme.brightness == Brightness.dark ? 0.2 : 0.55,
       ),
+      borderColor: colors.primary.withValues(alpha: 0.12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
+          Icon(
             Icons.lightbulb_outline,
-            color: Color(0xFF247C69),
+            color: colors.primary,
             size: 21,
           ),
           const SizedBox(width: 10),

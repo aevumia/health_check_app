@@ -1,5 +1,9 @@
 
 import 'package:flutter/material.dart';
+
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/section_header.dart';
+import '../../shared/widgets/status_badge.dart';
 import 'all_examinations_screen.dart';
 
 class ExaminationDetailsScreen extends StatefulWidget {
@@ -172,6 +176,21 @@ class _ExaminationDetailsScreenState
         'факторам риска и индивидуальным рекомендациям врача.';
   }
 
+  void _addToPlan() {
+    if (_isAddedToPlan) return;
+
+    setState(() {
+      _isAddedToPlan = true;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Обследование добавлено в ваш план'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -192,8 +211,6 @@ class _ExaminationDetailsScreenState
             fontSize: 19,
           ),
         ),
-        backgroundColor: colors.surface,
-        elevation: 0,
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -208,6 +225,7 @@ class _ExaminationDetailsScreenState
                 categoryBackground,
               ),
               const SizedBox(height: 24),
+
               _buildInfoCard(
                 theme: theme,
                 icon: Icons.info_outline_rounded,
@@ -215,6 +233,7 @@ class _ExaminationDetailsScreenState
                 content: examination.description,
               ),
               const SizedBox(height: 12),
+
               _buildInfoCard(
                 theme: theme,
                 icon: Icons.flag_outlined,
@@ -222,24 +241,26 @@ class _ExaminationDetailsScreenState
                 content: _purpose,
               ),
               const SizedBox(height: 24),
-              _buildSectionTitle(
-                theme,
-                'Как подготовиться',
-                'Перед посещением',
+
+              const SectionHeader(
+                title: 'Как подготовиться',
+                subtitle: 'Перед посещением',
               ),
               const SizedBox(height: 14),
+
               _buildPreparationCard(theme),
               const SizedBox(height: 24),
-              _buildSectionTitle(
-                theme,
-                'Периодичность',
-                'Справочная информация',
+
+              const SectionHeader(
+                title: 'Периодичность',
+                subtitle: 'Справочная информация',
               ),
               const SizedBox(height: 14),
+
               _buildFrequencyCard(theme),
               const SizedBox(height: 16),
+
               _buildMedicalDisclaimer(theme),
-              const SizedBox(height: 24),
             ],
           ),
         ),
@@ -249,22 +270,7 @@ class _ExaminationDetailsScreenState
         child: SizedBox(
           height: 54,
           child: FilledButton.icon(
-            onPressed: _isAddedToPlan
-                ? null
-                : () {
-                    setState(() {
-                      _isAddedToPlan = true;
-                    });
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Обследование добавлено в ваш план',
-                        ),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  },
+            onPressed: _isAddedToPlan ? null : _addToPlan,
             icon: Icon(
               _isAddedToPlan
                   ? Icons.check_circle_outline
@@ -301,15 +307,13 @@ class _ExaminationDetailsScreenState
     Color categoryColor,
     Color categoryBackground,
   ) {
-    return Container(
-      width: double.infinity,
+    return AppCard(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: categoryBackground.withValues(
-          alpha: theme.brightness == Brightness.dark ? 0.18 : 1,
-        ),
-        borderRadius: BorderRadius.circular(22),
-      ),
+      borderRadius: 22,
+      backgroundColor: theme.brightness == Brightness.dark
+          ? categoryColor.withValues(alpha: 0.12)
+          : categoryBackground,
+      borderColor: categoryColor.withValues(alpha: 0.15),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -327,25 +331,14 @@ class _ExaminationDetailsScreenState
             ),
           ),
           const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 7,
-            ),
-            decoration: BoxDecoration(
-              color: categoryColor.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              examination.category,
-              style: TextStyle(
-                color: categoryColor,
-                fontWeight: FontWeight.w700,
-                fontSize: 11,
-              ),
-            ),
+
+          StatusBadge(
+            label: examination.category,
+            color: categoryColor,
+            backgroundColor: categoryColor.withValues(alpha: 0.12),
           ),
           const SizedBox(height: 13),
+
           Text(
             examination.title,
             style: theme.textTheme.headlineSmall?.copyWith(
@@ -355,6 +348,7 @@ class _ExaminationDetailsScreenState
             ),
           ),
           const SizedBox(height: 9),
+
           Text(
             examination.description,
             style: theme.textTheme.bodyMedium?.copyWith(
@@ -373,17 +367,9 @@ class _ExaminationDetailsScreenState
     required String title,
     required String content,
   }) {
-    return Container(
-      width: double.infinity,
+    return AppCard(
       padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant
-              .withValues(alpha: 0.65),
-        ),
-      ),
+      borderRadius: 18,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -395,10 +381,12 @@ class _ExaminationDetailsScreenState
                 color: theme.colorScheme.primary,
               ),
               const SizedBox(width: 9),
-              Text(
-                title,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
@@ -416,40 +404,13 @@ class _ExaminationDetailsScreenState
     );
   }
 
-  Widget _buildSectionTitle(
-    ThemeData theme,
-    String title,
-    String subtitle,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          subtitle,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildPreparationCard(ThemeData theme) {
-    return Container(
-      width: double.infinity,
+    return AppCard(
       padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest
-            .withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(18),
+      borderRadius: 18,
+      backgroundColor:
+          theme.colorScheme.surfaceContainerHighest.withValues(
+        alpha: 0.35,
       ),
       child: Column(
         children: _preparation.map((item) {
@@ -481,21 +442,21 @@ class _ExaminationDetailsScreenState
   }
 
   Widget _buildFrequencyCard(ThemeData theme) {
-    return Container(
-      width: double.infinity,
+    const frequencyColor = Color(0xFF6594C7);
+
+    return AppCard(
       padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE7EFFA).withValues(
-          alpha: theme.brightness == Brightness.dark ? 0.12 : 0.7,
-        ),
-        borderRadius: BorderRadius.circular(18),
+      borderRadius: 18,
+      backgroundColor: frequencyColor.withValues(
+        alpha: theme.brightness == Brightness.dark ? 0.12 : 0.09,
       ),
+      borderColor: frequencyColor.withValues(alpha: 0.15),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Icon(
             Icons.calendar_month_outlined,
-            color: Color(0xFF6594C7),
+            color: frequencyColor,
             size: 25,
           ),
           const SizedBox(width: 12),
@@ -513,20 +474,21 @@ class _ExaminationDetailsScreenState
   }
 
   Widget _buildMedicalDisclaimer(ThemeData theme) {
-    return Container(
+    const warningColor = Color(0xFFC58B45);
+
+    return AppCard(
       padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8EDE0).withValues(
-          alpha: theme.brightness == Brightness.dark ? 0.12 : 0.8,
-        ),
-        borderRadius: BorderRadius.circular(16),
+      borderRadius: 16,
+      backgroundColor: warningColor.withValues(
+        alpha: theme.brightness == Brightness.dark ? 0.12 : 0.09,
       ),
+      borderColor: warningColor.withValues(alpha: 0.15),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Icon(
             Icons.info_outline,
-            color: Color(0xFFC58B45),
+            color: warningColor,
             size: 21,
           ),
           const SizedBox(width: 10),

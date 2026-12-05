@@ -1,0 +1,1194 @@
+
+import 'package:flutter/material.dart';
+
+import '../../core/models/app_user.dart';
+import '../../shared/widgets/app_card.dart';
+import '../../shared/widgets/section_header.dart';
+import '../../shared/widgets/status_badge.dart';
+import 'bmi_measurement_store.dart';
+
+class BmiScreen extends StatefulWidget {
+  const BmiScreen({super.key});
+
+  @override
+  State<BmiScreen> createState() => _BmiScreenState();
+}
+
+class _BmiScreenState extends State<BmiScreen> {
+  final store = BmiMeasurementStore.instance;
+
+  String selectedPeriod = '6 месяцев';
+
+  final periods = const [
+    '1 месяц',
+    '3 месяца',
+    '6 месяцев',
+    '1 год',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    store.initializeFromProfile(AppUserData.instance.user);
+  }
+
+  String _formatNumber(double value) {
+    return value.toStringAsFixed(1).replaceAll('.', ',');
+  }
+
+  String _formatDate(DateTime date) {
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+
+    return '$day.$month.${date.year}';
+  }
+
+  // Ориентировочный расчёт жидкости:
+  // 30 мл на 1 кг массы тела.
+  double? _calculateDailyWater(double? weightKg) {
+    if (weightKg == null || weightKg <= 0) {
+      return null;
+    }
+
+    return weightKg * 30;
+  }
+
+  String _getStatus(double bmi) {
+    if (bmi < 18.5) return 'Ниже нормы';
+    if (bmi < 25) return 'В пределах нормы';
+    if (bmi < 30) return 'Выше нормы';
+    return 'Высокий показатель';
+  }
+
+  Color _getStatusColor(BuildContext context, double bmi) {
+    final colors = Theme.of(context).colorScheme;
+
+    if (bmi < 18.5) return colors.tertiary;
+    if (bmi < 25) return colors.primary;
+    if (bmi < 30) return Colors.orange;
+    return colors.error;
+  }
+
+  String _getDescription(double bmi) {
+    if (bmi < 18.5) {
+      return 'Показатель находится ниже стандартного диапазона '
+          'для взрослых. Причины могут быть разными. '
+          'При необходимости обсудите результат с врачом.';
+    }
+
+    if (bmi < 25) {
+      return 'Показатель находится в стандартном диапазоне '
+          'ИМТ для взрослых. Продолжайте следить за общим '
+          'самочувствием и изменениями показателей.';
+    }
+
+    if (bmi < 30) {
+      return 'Показатель находится выше стандартного диапазона '
+          'для взрослых. ИМТ не учитывает состав тела, поэтому '
+          'результат важно оценивать в контексте других факторов.';
+    }
+
+    return 'Показатель находится в диапазоне, при котором '
+        'стоит обсудить состояние здоровья с медицинским '
+        'специалистом. ИМТ сам по себе не является диагнозом.';
+  }
+
+  Future<void> _addMeasurement() async {
+    final user = AppUserData.instance.user;
+
+    final weightController = TextEditingController(
+      text: user.weightKg?.toString() ?? '',
+    );
+
+    final heightController = TextEditingController(
+      text: user.heightCm?.toString() ?? '',
+    );
+
+    final formKey = GlobalKey<FormState>();
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Новое измерение'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: weightController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Вес',
+                    suffixText: 'кг',
+                  ),
+                  validator: (value) {
+                    final number = double.tryParse(
+                      (value ?? '').replaceAll(',', '.'),
+                    );
+
+                    if (number == null ||
+                        number <= 0 ||
+                        number > 500) {
+                      return 'Введите корректный вес';
+                    }
+
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: heightController,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Рост',
+                    suffixText: 'см',
+                  ),
+                  validator: (value) {
+                    final number = double.tryParse(
+                      (value ?? '').replaceAll(',', '.'),
+                    );
+
+                    if (number == null ||
+                        number < 50 ||
+                        number > 250) {
+                      return 'Введите корректный рост';
+                    }
+
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (formKey.currentState!.validate()) {
+                  Navigator.pop(dialogContext, true);
+                }
+              },
+              child: const Text('Сохранить'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (result != true || !mounted) {
+      weightController.dispose();
+      heightController.dispose();
+      return;
+    }
+
+    final weight = double.parse(
+      weightController.text.replaceAll(',', '.'),
+    );
+
+    final height = double.parse(
+      heightController.text.replaceAll(',', '.'),
+    );
+
+    weightController.dispose();
+    heightController.dispose();
+
+    store.addMeasurement(
+      weightKg: weight,
+      heightCm: height,
+    );
+
+    // Обновляем текущие значения профиля.
+    user.weightKg = weight;
+    user.heightCm = height;
+    AppUserData.instance.updateUser(user);
+
+    if (!mounted) return;
+
+    setState(() {});
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Измерение сохранено'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = AppUserData.instance.user;
+    final age = user.age;
+
+    return AnimatedBuilder(
+      animation: store,
+      builder: (context, child) {
+        final measurements =
+            store.getMeasurementsForPeriod(selectedPeriod);
+
+        final latest = store.latest;
+
+        final bmi = latest?.bmi ?? user.bmi;
+
+        final isChild = age != null && age < 18;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Индекс массы тела'),
+          ),
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: _addMeasurement,
+            icon: const Icon(Icons.add),
+            label: const Text('Измерить'),
+          ),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
+              children: [
+                _buildMainCard(context, bmi, age, isChild),
+
+                const SizedBox(height: 24),
+
+                const SectionHeader(
+                  title: 'Что означает результат',
+                  subtitle: 'Информация о вашем показателе',
+                ),
+
+                const SizedBox(height: 12),
+
+                _buildExplanation(
+                  context,
+                  bmi,
+                  isChild,
+                ),
+
+                const SizedBox(height: 24),
+
+                const SectionHeader(
+                  title: 'Динамика показателей',
+                  subtitle: 'Изменения веса и ИМТ во времени',
+                ),
+
+                const SizedBox(height: 14),
+
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: periods.map((period) {
+                    return ChoiceChip(
+                      label: Text(period),
+                      selected: selectedPeriod == period,
+                      onSelected: (_) {
+                        setState(() {
+                          selectedPeriod = period;
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+
+                const SizedBox(height: 16),
+
+                _buildChartCard(
+                  context,
+                  title: 'Динамика ИМТ',
+                  unit: 'кг/м²',
+                  values: measurements
+                      .map((item) => item.bmi)
+                      .toList(),
+                ),
+
+                const SizedBox(height: 12),
+
+                _buildChartCard(
+                  context,
+                  title: 'Изменение веса',
+                  unit: 'кг',
+                  values: measurements
+                      .map((item) => item.weightKg)
+                      .toList(),
+                ),
+
+                const SizedBox(height: 24),
+
+                const SectionHeader(
+                  title: 'Рекомендации',
+                  subtitle: 'Общие принципы заботы о здоровье',
+                ),
+
+                const SizedBox(height: 12),
+
+                _buildRecommendations(context, isChild),
+
+                const SizedBox(height: 24),
+
+                const SectionHeader(
+                  title: 'История измерений',
+                  subtitle: 'Сохранённые результаты',
+                ),
+
+                const SizedBox(height: 12),
+
+                _buildHistory(context),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildMainCard(
+    BuildContext context,
+    double? bmi,
+    int? age,
+    bool isChild,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+
+    final statusColor = bmi == null
+        ? colors.onSurfaceVariant
+        : _getStatusColor(context, bmi);
+
+    return AppCard(
+      padding: const EdgeInsets.all(22),
+      borderRadius: 22,
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.monitor_weight_outlined,
+                color: Colors.white,
+                size: 25,
+              ),
+              SizedBox(width: 9),
+              Text(
+                'Ваш текущий показатель',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                bmi == null ? '—' : _formatNumber(bmi),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 48,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 9, left: 8),
+                child: Text(
+                  'кг/м²',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 12),
+
+          if (bmi != null && !isChild)
+            StatusBadge(
+              label: _getStatus(bmi),
+              color: statusColor,
+              backgroundColor: Colors.white,
+            )
+          else
+            const StatusBadge(
+              label: 'Недостаточно данных для оценки',
+              color: Colors.white,
+              backgroundColor: Color(0x33FFFFFF),
+            ),
+
+          const SizedBox(height: 18),
+
+          if (bmi == null)
+            const Text(
+              'Добавьте рост и вес, чтобы рассчитать ИМТ.',
+              style: TextStyle(
+                color: Colors.white70,
+                height: 1.5,
+              ),
+            )
+          else if (isChild)
+            const Text(
+              'Для детей и подростков показатель оценивается '
+              'по возрастным и половым нормативам.',
+              style: TextStyle(
+                color: Colors.white70,
+                height: 1.5,
+              ),
+            )
+          else if (age == null)
+            const Text(
+              'Укажите дату рождения в профиле для корректной '
+              'интерпретации показателя.',
+              style: TextStyle(
+                color: Colors.white70,
+                height: 1.5,
+              ),
+            )
+          else
+            Text(
+              _getDescription(bmi),
+              style: const TextStyle(
+                color: Colors.white70,
+                height: 1.5,
+              ),
+            ),
+
+          const SizedBox(height: 18),
+
+          const Divider(color: Color(0x55FFFFFF)),
+
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _whiteInfo(
+                'Рост',
+                AppUserData.instance.user.heightCm == null
+                    ? '—'
+                    : '${AppUserData.instance.user.heightCm!.toStringAsFixed(0)} см',
+              ),
+              _whiteInfo(
+                'Вес',
+                AppUserData.instance.user.weightKg == null
+                    ? '—'
+                    : '${AppUserData.instance.user.weightKg!.toStringAsFixed(1)} кг',
+              ),
+              _whiteInfo(
+                'Возраст',
+                age == null ? '—' : '$age лет',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _whiteInfo(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: Colors.white60,
+            fontSize: 11,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          value,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildExplanation(
+    BuildContext context,
+    double? bmi,
+    bool isChild,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+
+    if (isChild) {
+      return const AppCard(
+        child: Text(
+          'Для оценки ИМТ у детей и подростков используются '
+          'специальные возрастно-половые таблицы. Взрослые '
+          'границы ИМТ для этой группы не подходят. '
+          'Интерпретацию следует проводить с педиатром.',
+          style: TextStyle(height: 1.5),
+        ),
+      );
+    }
+
+    if (bmi == null) {
+      return const AppCard(
+        child: Text(
+          'Чтобы получить подробную информацию, добавьте '
+          'рост и вес в профиле или внесите новое измерение.',
+        ),
+      );
+    }
+
+    return AppCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _getStatus(bmi),
+            style: TextStyle(
+              color: _getStatusColor(context, bmi),
+              fontWeight: FontWeight.w700,
+              fontSize: 16,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _getDescription(bmi),
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Ориентировочные категории ИМТ для взрослых:',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          _rangeRow('Менее 18,5', 'Ниже диапазона'),
+          _rangeRow('18,5–24,9', 'Стандартный диапазон'),
+          _rangeRow('25,0–29,9', 'Выше диапазона'),
+          _rangeRow('30 и более', 'Высокий показатель'),
+          const SizedBox(height: 10),
+          Text(
+            'ИМТ не учитывает мышечную массу, распределение '
+            'жировой ткани, беременность и ряд других факторов. '
+            'Это ориентировочный показатель, а не диагноз.',
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 12,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rangeRow(String range, String description) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 9),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 105,
+            child: Text(
+              range,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(child: Text(description)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecommendations(
+    BuildContext context,
+    bool isChild,
+  ) {
+    final user = AppUserData.instance.user;
+    final latest = store.latest;
+
+    // Используем вес последнего измерения.
+    // Если измерений нет — вес из профиля.
+    final currentWeight = latest?.weightKg ?? user.weightKg;
+
+    if (isChild) {
+      return Column(
+        children: [
+          const AppCard(
+            child: Text(
+              'Для детей и подростков рекомендации по питанию, '
+              'физической активности и оценке массы тела следует '
+              'подбирать совместно с педиатром.',
+              style: TextStyle(height: 1.5),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildWaterRecommendation(
+            context,
+            currentWeight,
+            true,
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        _recommendationCard(
+          context,
+          Icons.restaurant_outlined,
+          'Сбалансированное питание',
+          'Старайтесь придерживаться разнообразного рациона '
+              'и регулярного режима питания.',
+        ),
+
+        const SizedBox(height: 10),
+
+        _recommendationCard(
+          context,
+          Icons.directions_walk_outlined,
+          'Регулярная активность',
+          'Выбирайте подходящую физическую активность '
+              'и увеличивайте нагрузку постепенно.',
+        ),
+
+        const SizedBox(height: 10),
+
+        _buildWaterRecommendation(
+          context,
+          currentWeight,
+          false,
+        ),
+
+        const SizedBox(height: 10),
+
+        _recommendationCard(
+          context,
+          Icons.monitor_weight_outlined,
+          'Наблюдайте за динамикой',
+          'Измеряйте вес в сопоставимых условиях и '
+              'смотрите на долгосрочные изменения.',
+        ),
+
+        const SizedBox(height: 10),
+
+        _recommendationCard(
+          context,
+          Icons.medical_services_outlined,
+          'Обсуждайте результаты со специалистом',
+          'При заметных изменениях веса или сомнениях '
+              'обратитесь к медицинскому специалисту.',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWaterRecommendation(
+    BuildContext context,
+    double? weightKg,
+    bool isChild,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final waterMl = _calculateDailyWater(weightKg);
+
+    if (isChild) {
+      return AppCard(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.water_drop_outlined,
+              color: colors.primary,
+              size: 28,
+            ),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Text(
+                'Потребность детей и подростков в жидкости '
+                'зависит от возраста и других факторов. '
+                'Используйте возрастные рекомендации '
+                'и при необходимости проконсультируйтесь '
+                'с педиатром.',
+                style: TextStyle(height: 1.5),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (waterMl == null) {
+      return AppCard(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.water_drop_outlined,
+              color: colors.primary,
+              size: 28,
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Добавьте свой вес, чтобы рассчитать '
+                'ориентировочное количество жидкости на сутки.',
+                style: TextStyle(height: 1.5),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final liters = waterMl / 1000;
+
+    return AppCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.water_drop_outlined,
+                  color: colors.primary,
+                  size: 25,
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Водный баланс',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      'Ориентир на сутки',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          Text(
+            '${_formatNumber(liters)} л',
+            style: TextStyle(
+              color: colors.primary,
+              fontSize: 34,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+
+          const SizedBox(height: 4),
+
+          Text(
+            '${waterMl.round()} мл жидкости в сутки',
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 13,
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          Divider(color: colors.outlineVariant),
+
+          const SizedBox(height: 10),
+
+          const Text(
+            'Как поддерживать водный баланс',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+
+          const SizedBox(height: 12),
+
+          _waterTip(
+            context,
+            Icons.local_drink_outlined,
+            'Пейте регулярно в течение дня',
+          ),
+
+          _waterTip(
+            context,
+            Icons.wb_sunny_outlined,
+            'Учитывайте жару и физическую активность',
+          ),
+
+          _waterTip(
+            context,
+            Icons.restaurant_outlined,
+            'Помните, что часть жидкости поступает с пищей',
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            'Расчёт выполнен по условному ориентиру '
+            '30 мл на 1 кг веса. Это не индивидуальная '
+            'медицинская норма. Потребность зависит от '
+            'питания, активности, климата и состояния здоровья. '
+            'При ограничениях жидкости следуйте рекомендациям врача.',
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 11,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _waterTip(
+    BuildContext context,
+    IconData icon,
+    String text,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            icon,
+            size: 18,
+            color: colors.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _recommendationCard(
+    BuildContext context,
+    IconData icon,
+    String title,
+    String description,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+
+    return AppCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: colors.primary, size: 25),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  description,
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChartCard(
+    BuildContext context, {
+    required String title,
+    required String unit,
+    required List<double> values,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+
+    return AppCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            unit,
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 130,
+            width: double.infinity,
+            child: values.length < 2
+                ? Center(
+                    child: Text(
+                      values.isEmpty
+                          ? 'Пока нет измерений за этот период'
+                          : 'Добавьте ещё одно измерение для графика',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                : CustomPaint(
+                    painter: _BmiChartPainter(
+                      values: values,
+                      lineColor: colors.primary,
+                      gridColor: colors.outlineVariant,
+                    ),
+                  ),
+          ),
+          if (values.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Начало: ${_formatNumber(values.first)}',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 11,
+                  ),
+                ),
+                Text(
+                  'Последнее: ${_formatNumber(values.last)}',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHistory(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final history = store.measurements.reversed.toList();
+
+    if (history.isEmpty) {
+      return AppCard(
+        child: Column(
+          children: [
+            Icon(
+              Icons.monitor_weight_outlined,
+              size: 32,
+              color: colors.onSurfaceVariant,
+            ),
+            const SizedBox(height: 10),
+            const Text('История пока пуста'),
+            const SizedBox(height: 5),
+            Text(
+              'Добавьте первое измерение, чтобы начать отслеживать динамику.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colors.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return AppCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: history.map((item) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 15),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: colors.primaryContainer,
+                  child: Icon(
+                    Icons.monitor_weight_outlined,
+                    color: colors.primary,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _formatDate(item.date),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        '${_formatNumber(item.weightKg)} кг · '
+                        '${item.heightCm.toStringAsFixed(0)} см',
+                        style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      _formatNumber(item.bmi),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17,
+                      ),
+                    ),
+                    Text(
+                      'ИМТ',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _BmiChartPainter extends CustomPainter {
+  final List<double> values;
+  final Color lineColor;
+  final Color gridColor;
+
+  _BmiChartPainter({
+    required this.values,
+    required this.lineColor,
+    required this.gridColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (values.length < 2 || size.isEmpty) return;
+
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 0.7;
+
+    for (int i = 1; i < 4; i++) {
+      final y = size.height * i / 4;
+
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y),
+        gridPaint,
+      );
+    }
+
+    final minValue = values.reduce(
+      (a, b) => a < b ? a : b,
+    );
+
+    final maxValue = values.reduce(
+      (a, b) => a > b ? a : b,
+    );
+
+    final range = maxValue - minValue;
+    final points = <Offset>[];
+
+    for (int i = 0; i < values.length; i++) {
+      final x = size.width * i / (values.length - 1);
+
+      final normalized = range == 0
+          ? 0.5
+          : (values[i] - minValue) / range;
+
+      final y = size.height - normalized * (size.height - 20) - 10;
+
+      points.add(Offset(x, y));
+    }
+
+    final path = Path()
+      ..moveTo(points.first.dx, points.first.dy);
+
+    for (int i = 1; i < points.length; i++) {
+      path.lineTo(points[i].dx, points[i].dy);
+    }
+
+    final paint = Paint()
+      ..color = lineColor
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawPath(path, paint);
+
+    final pointPaint = Paint()..color = lineColor;
+
+    for (final point in points) {
+      canvas.drawCircle(point, 4, pointPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BmiChartPainter oldDelegate) {
+    return oldDelegate.values != values ||
+        oldDelegate.lineColor != lineColor ||
+        oldDelegate.gridColor != gridColor;
+  }
+}
