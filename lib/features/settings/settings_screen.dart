@@ -200,7 +200,7 @@ class SettingsScreen extends StatelessWidget {
                       const SizedBox(height: 10),
 
                       Text(
-                        'Health Check',
+                        'Чек-ап здоровья',
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
 

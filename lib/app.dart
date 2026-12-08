@@ -18,8 +18,6 @@ class _HealthCheckAppState extends State<HealthCheckApp> {
   @override
   void initState() {
     super.initState();
-
-    // Загружаем настройки приложения.
     unawaited(AppSettings.instance.load());
   }
 
@@ -29,7 +27,7 @@ class _HealthCheckAppState extends State<HealthCheckApp> {
       animation: AppSettings.instance,
       builder: (context, child) {
         return MaterialApp(
-          title: 'Health Check',
+          title: 'Чек-ап здоровья',
           debugShowCheckedModeBanner: false,
 
           // Светлая тема.

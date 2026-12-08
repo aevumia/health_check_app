@@ -119,7 +119,7 @@ class _SplashScreenState extends State<SplashScreen>
               const SizedBox(height: 25),
 
               Text(
-                'Health Check',
+                'Чек-ап здоровья',
                 style: TextStyle(
                   color: textColor,
                   fontSize: 28,

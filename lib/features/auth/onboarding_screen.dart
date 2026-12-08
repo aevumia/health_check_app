@@ -167,7 +167,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                'HEALTH CHECK',
+                'Чек-ап здоровья',
                 style: TextStyle(
                   color: colors.primary,
                   fontWeight: FontWeight.w800,
