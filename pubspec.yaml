@@ -103,10 +103,13 @@ flutter:
   # see https://flutter.dev/to/font-from-package
 flutter_native_splash:
   color: "#F4F7F5"
+  image: assets/images/splash_logo.png
+
   android: true
   ios: false
   web: false
 
   android_12:
     color: "#F4F7F5"
+    image: assets/images/splash_logo.png
     icon_background_color: "#F4F7F5"
