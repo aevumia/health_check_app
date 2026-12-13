@@ -1,5 +1,7 @@
 
 class AppUser {
+  String profileId;
+
   String fullName;
   String email;
   String phone;
@@ -20,6 +22,7 @@ class AppUser {
   double? weightKg;
 
   AppUser({
+    this.profileId = '',
     this.fullName = '',
     this.email = '',
     this.phone = '',
@@ -62,7 +65,6 @@ class AppUser {
   }
 
   /// Индекс массы тела.
-  /// Для детей взрослые интерпретации ИМТ применять нельзя.
   double? get bmi {
     if (heightCm == null ||
         weightKg == null ||
@@ -76,9 +78,9 @@ class AppUser {
     return weightKg! / (heightInMeters * heightInMeters);
   }
 
-  /// Подготовка данных для локального хранения.
   Map<String, dynamic> toMap() {
     return {
+      'profileId': profileId,
       'fullName': fullName,
       'email': email,
       'phone': phone,
@@ -95,9 +97,9 @@ class AppUser {
     };
   }
 
-  /// Восстановление пользователя из сохранённых данных.
   factory AppUser.fromMap(Map<String, dynamic> map) {
     return AppUser(
+      profileId: map['profileId'] as String? ?? '',
       fullName: map['fullName'] as String? ?? '',
       email: map['email'] as String? ?? '',
       phone: map['phone'] as String? ?? '',

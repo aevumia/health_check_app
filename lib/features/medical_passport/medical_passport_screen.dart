@@ -1,9 +1,9 @@
+
 import 'package:flutter/material.dart';
-import '../../shared/widgets/app_card.dart';
-import '../../shared/widgets/section_header.dart';
+
 import 'medical_passport_model.dart';
 
-class MedicalPassportScreen extends StatefulWidget {
+class MedicalPassportScreen extends StatelessWidget {
   final MedicalPassport? initialPassport;
 
   const MedicalPassportScreen({
@@ -12,441 +12,587 @@ class MedicalPassportScreen extends StatefulWidget {
   });
 
   @override
-  State<MedicalPassportScreen> createState() =>
-      _MedicalPassportScreenState();
-}
+  Widget build(BuildContext context) {
+    final passport = initialPassport ?? const MedicalPassport();
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
-class _MedicalPassportScreenState
-    extends State<MedicalPassportScreen> {
-  final _formKey = GlobalKey<FormState>();
+    final filledFields = [
+      passport.bloodGroup,
+      passport.rhFactor,
+      passport.allergies,
+      passport.chronicConditions,
+      passport.medications,
+      passport.emergencyContactName,
+      passport.emergencyContactPhone,
+      passport.additionalNotes,
+    ].where((value) => value.trim().isNotEmpty).length;
 
-  late final TextEditingController _allergiesController;
-  late final TextEditingController _conditionsController;
-  late final TextEditingController _medicationsController;
-  late final TextEditingController _contactNameController;
-  late final TextEditingController _contactPhoneController;
-  late final TextEditingController _notesController;
+    const totalFields = 8;
+    final progress = filledFields / totalFields;
 
-  String _bloodGroup = '';
-  String _rhFactor = '';
-
-  bool _isEditing = false;
-
-  final List<String> _bloodGroups = [
-  'I (O)',
-  'II (A)',
-  'III (B)',
-  'IV (AB)',
-];
-
-  @override
-  void initState() {
-    super.initState();
-
-    final passport = widget.initialPassport ?? const MedicalPassport();
-
-    _bloodGroup = _normalizeBloodGroup(passport.bloodGroup);
-    _rhFactor = passport.rhFactor;
-
-    _allergiesController =
-        TextEditingController(text: passport.allergies);
-    _conditionsController =
-        TextEditingController(text: passport.chronicConditions);
-    _medicationsController =
-        TextEditingController(text: passport.medications);
-    _contactNameController =
-        TextEditingController(text: passport.emergencyContactName);
-    _contactPhoneController =
-        TextEditingController(text: passport.emergencyContactPhone);
-    _notesController =
-        TextEditingController(text: passport.additionalNotes);
-
-    _isEditing = widget.initialPassport == null;
-  }
-
-  @override
-  void dispose() {
-    _allergiesController.dispose();
-    _conditionsController.dispose();
-    _medicationsController.dispose();
-    _contactNameController.dispose();
-    _contactPhoneController.dispose();
-    _notesController.dispose();
-    super.dispose();
-  }
-
-  Widget _buildTextField({
-    required String label,
-    required TextEditingController controller,
-    required String hint,
-    int maxLines = 1,
-    TextInputType keyboardType = TextInputType.text,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: TextFormField(
-        controller: controller,
-        maxLines: maxLines,
-        keyboardType: keyboardType,
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          alignLabelWithHint: maxLines > 1,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Медицинский паспорт',
+          style: TextStyle(fontWeight: FontWeight.w700),
         ),
+        centerTitle: false,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        children: [
+          _BloodCard(
+            bloodGroup: passport.bloodGroup,
+            rhFactor: passport.rhFactor,
+          ),
+          const SizedBox(height: 18),
+
+          _buildProgressCard(
+            context,
+            filledFields: filledFields,
+            totalFields: totalFields,
+            progress: progress,
+            isDark: isDark,
+          ),
+          const SizedBox(height: 22),
+
+          _buildSectionTitle(
+            context,
+            'Медицинская информация',
+            'Основные сведения о здоровье',
+          ),
+          const SizedBox(height: 12),
+
+          _InfoCard(
+            icon: Icons.warning_amber_rounded,
+            title: 'Аллергии',
+            value: passport.allergies,
+            emptyText: 'Аллергии не указаны',
+            accentColor: Colors.orange,
+          ),
+          const SizedBox(height: 12),
+
+          _InfoCard(
+            icon: Icons.medical_information_outlined,
+            title: 'Хронические заболевания',
+            value: passport.chronicConditions,
+            emptyText: 'Заболевания не указаны',
+            accentColor: Colors.blue,
+          ),
+          const SizedBox(height: 12),
+
+          _InfoCard(
+            icon: Icons.medication_outlined,
+            title: 'Принимаемые препараты',
+            value: passport.medications,
+            emptyText: 'Препараты не указаны',
+            accentColor: Colors.purple,
+          ),
+          const SizedBox(height: 24),
+
+          _buildSectionTitle(
+            context,
+            'Экстренная информация',
+            'Контакт для связи в экстренной ситуации',
+          ),
+          const SizedBox(height: 12),
+
+          _EmergencyContactCard(
+            name: passport.emergencyContactName,
+            phone: passport.emergencyContactPhone,
+          ),
+          const SizedBox(height: 12),
+
+          _InfoCard(
+            icon: Icons.notes_rounded,
+            title: 'Дополнительная информация',
+            value: passport.additionalNotes,
+            emptyText: 'Дополнительные сведения отсутствуют',
+            accentColor: Colors.teal,
+          ),
+          const SizedBox(height: 20),
+
+          _buildSafetyNotice(context, isDark),
+        ],
       ),
     );
   }
 
-  Widget _buildSectionTitle(String title, IconData icon) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Row(
+  Widget _buildProgressCard(
+    BuildContext context, {
+    required int filledFields,
+    required int totalFields,
+    required double progress,
+    required bool isDark,
+  }) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: theme.dividerColor.withValues(alpha: 0.15),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            icon,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          const SizedBox(width: 10),
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+          Row(
+            children: [
+              Icon(
+                Icons.check_circle_outline_rounded,
+                color: theme.colorScheme.primary,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Заполненность паспорта',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
+              ),
+              Text(
+                '${(progress * 100).round()}%',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 8,
+              backgroundColor: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.black.withValues(alpha: 0.06),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                theme.colorScheme.primary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Заполнено $filledFields из $totalFields полей',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.65),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildBloodGroupFields() {
+  Widget _buildSectionTitle(
+    BuildContext context,
+    String title,
+    String subtitle,
+  ) {
+    final theme = Theme.of(context);
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DropdownButtonFormField<String>(
-          initialValue: _bloodGroup.isEmpty ? null : _bloodGroup,
-          decoration: const InputDecoration(
-            labelText: 'Группа крови',
-            border: OutlineInputBorder(),
+        Text(
+          title,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
           ),
-          hint: const Text('Выберите группу крови'),
-          items: _bloodGroups.map((group) {
-            return DropdownMenuItem(
-              value: group,
-              child: Text(group),
-            );
-          }).toList(),
-          onChanged: _isEditing
-              ? (value) {
-                  setState(() {
-                    _bloodGroup = value ?? '';
-                  });
-                }
-              : null,
         ),
-        const SizedBox(height: 14),
-        DropdownButtonFormField<String>(
-          initialValue: _rhFactor.isEmpty ? null : _rhFactor,
-          decoration: const InputDecoration(
-            labelText: 'Резус-фактор',
-            border: OutlineInputBorder(),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.textTheme.bodySmall?.color?.withValues(alpha: 0.65),
           ),
-          hint: const Text('Выберите резус-фактор'),
-          items: const [
-            DropdownMenuItem(
-              value: 'Положительный (+)',
-              child: Text('Положительный (+)'),
-            ),
-            DropdownMenuItem(
-              value: 'Отрицательный (-)',
-              child: Text('Отрицательный (-)'),
-            ),
-          ],
-          onChanged: _isEditing
-              ? (value) {
-                  setState(() {
-                    _rhFactor = value ?? '';
-                  });
-                }
-              : null,
         ),
       ],
     );
   }
 
-  Widget _buildViewField(String title, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            value.isEmpty ? 'Не указано' : value,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildSafetyNotice(BuildContext context, bool isDark) {
+    final theme = Theme.of(context);
 
-  Widget _buildContentCard({
-    required String title,
-    required IconData icon,
-    required List<Widget> children,
-  }) {
-    return AppCard(
-      child: Column(
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primary.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: theme.colorScheme.primary.withValues(alpha: 0.15),
+        ),
+      ),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildSectionTitle(title, icon),
-          ...children,
+          Icon(
+            Icons.info_outline_rounded,
+            color: theme.colorScheme.primary,
+            size: 22,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Медицинский паспорт содержит важную информацию о вашем здоровье. '
+              'Поддерживайте сведения в актуальном состоянии.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                height: 1.5,
+                color: theme.textTheme.bodyMedium?.color,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
+}
+
+class _BloodCard extends StatelessWidget {
+  final String bloodGroup;
+  final String rhFactor;
+
+  const _BloodCard({
+    required this.bloodGroup,
+    required this.rhFactor,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final passport = widget.initialPassport;
+    final hasBloodGroup = bloodGroup.trim().isNotEmpty;
+    final hasRhFactor = rhFactor.trim().isNotEmpty;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Медицинский паспорт'),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFF173B75),
+            Color(0xFF2459A6),
+            Color(0xFF3977C9),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF2459A6).withValues(alpha: 0.22),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            AppCard(
-              backgroundColor:
-                  Theme.of(context).colorScheme.primaryContainer,
-              child: Row(
+      child: Stack(
+        children: [
+          Positioned(
+            right: -25,
+            top: -35,
+            child: Container(
+              width: 140,
+              height: 140,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.06),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 35,
+            bottom: -65,
+            child: Container(
+              width: 150,
+              height: 150,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.05),
+              ),
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.bloodtype_rounded,
+                      color: Colors.white,
+                      size: 25,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Группа крови',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                   Icon(
                     Icons.health_and_safety_outlined,
-                    size: 38,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Ваши медицинские данные',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Важная информация о здоровье в одном месте',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
+                    color: Colors.white.withValues(alpha: 0.75),
+                    size: 24,
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 24),
-
-            SectionHeader(
-              title: 'Основная информация',
-              subtitle: 'Данные о группе крови и резус-факторе',
-            ),
-            const SizedBox(height: 12),
-            AppCard(
-              child: _isEditing
-                  ? _buildBloodGroupFields()
-                  : Column(
-                      children: [
-                        _buildViewField(
-                          'Группа крови',
-                          passport?.bloodGroup ?? '',
-                        ),
-                        _buildViewField(
-                          'Резус-фактор',
-                          passport?.rhFactor ?? '',
-                        ),
-                      ],
-                    ),
-            ),
-
-            const SizedBox(height: 24),
-            SectionHeader(title: 'Сведения о здоровье'),
-            const SizedBox(height: 12),
-            _buildContentCard(
-              title: 'Аллергии',
-              icon: Icons.warning_amber_outlined,
-              children: [
-                if (_isEditing)
-                  _buildTextField(
-                    label: 'Аллергические реакции',
-                    controller: _allergiesController,
-                    hint: 'Например: пыльца, лекарства, продукты',
-                    maxLines: 3,
-                  )
-                else
-                  _buildViewField(
-                    'Аллергии',
-                    passport?.allergies ?? '',
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _buildContentCard(
-              title: 'Хронические заболевания',
-              icon: Icons.medical_information_outlined,
-              children: [
-                if (_isEditing)
-                  _buildTextField(
-                    label: 'Заболевания',
-                    controller: _conditionsController,
-                    hint: 'Укажите известные диагнозы',
-                    maxLines: 3,
-                  )
-                else
-                  _buildViewField(
-                    'Заболевания',
-                    passport?.chronicConditions ?? '',
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _buildContentCard(
-              title: 'Принимаемые препараты',
-              icon: Icons.medication_outlined,
-              children: [
-                if (_isEditing)
-                  _buildTextField(
-                    label: 'Лекарства',
-                    controller: _medicationsController,
-                    hint: 'Название, дозировка и режим приёма',
-                    maxLines: 3,
-                  )
-                else
-                  _buildViewField(
-                    'Препараты',
-                    passport?.medications ?? '',
-                  ),
-              ],
-            ),
-
-            const SizedBox(height: 24),
-            SectionHeader(
-              title: 'Экстренный контакт',
-              subtitle: 'Человек, с которым можно связаться в экстренной ситуации',
-            ),
-            const SizedBox(height: 12),
-            AppCard(
-              child: Column(
+              const SizedBox(height: 24),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (_isEditing) ...[
-                    _buildTextField(
-                      label: 'Имя контактного лица',
-                      controller: _contactNameController,
-                      hint: 'Например: Иван Иванов',
+                  Expanded(
+                    child: _BloodValue(
+                      label: 'ГРУППА',
+                      value: hasBloodGroup ? bloodGroup : '—',
                     ),
-                    _buildTextField(
-                      label: 'Номер телефона',
-                      controller: _contactPhoneController,
-                      hint: '+7 (999) 000-00-00',
-                      keyboardType: TextInputType.phone,
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _BloodValue(
+                      label: 'РЕЗУС-ФАКТОР',
+                      value: hasRhFactor ? rhFactor : '—',
                     ),
-                  ] else ...[
-                    _buildViewField(
-                      'Имя',
-                      passport?.emergencyContactName ?? '',
-                    ),
-                    _buildViewField(
-                      'Телефон',
-                      passport?.emergencyContactPhone ?? '',
-                    ),
-                  ],
+                  ),
                 ],
               ),
-            ),
-
-            const SizedBox(height: 24),
-            SectionHeader(title: 'Дополнительная информация'),
-            const SizedBox(height: 12),
-            AppCard(
-              child: _isEditing
-                  ? _buildTextField(
-                      label: 'Примечания',
-                      controller: _notesController,
-                      hint: 'Дополнительные сведения, которые важно знать врачу',
-                      maxLines: 4,
-                    )
-                  : _buildViewField(
-                      'Примечания',
-                      passport?.additionalNotes ?? '',
-                    ),
-            ),
-
-            const SizedBox(height: 20),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.info_outline,
-                  size: 18,
-                  color: Theme.of(context).colorScheme.secondary,
+              const SizedBox(height: 18),
+              Text(
+                hasBloodGroup && hasRhFactor
+                    ? 'Данные группы крови заполнены'
+                    : 'Группа крови или резус-фактор не указаны',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.75),
+                  fontSize: 12,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Указывайте только подтверждённые сведения. '
-                    'Медицинский паспорт не заменяет медицинские документы '
-                    'и консультацию врача.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
+}
 
-  String _normalizeBloodGroup(String value) {
-  final normalized = value.trim().toUpperCase();
+class _BloodValue extends StatelessWidget {
+  final String label;
+  final String value;
 
-  switch (normalized) {
-    case 'I (0)':
-    case 'I (O)':
-    case '0':
-    case 'O':
-      return 'I (O)';
+  const _BloodValue({
+    required this.label,
+    required this.value,
+  });
 
-    case 'II (A)':
-    case 'A':
-      return 'II (A)';
-
-    case 'III (B)':
-    case 'B':
-      return 'III (B)';
-
-    case 'IV (AB)':
-    case 'AB':
-      return 'IV (AB)';
-
-    default:
-      return '';
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.65),
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.1,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 32,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
   }
+}
+
+class _InfoCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String value;
+  final String emptyText;
+  final Color accentColor;
+
+  const _InfoCard({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.emptyText,
+    required this.accentColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasValue = value.trim().isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: theme.dividerColor.withValues(alpha: 0.15),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: accentColor.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(
+              icon,
+              color: accentColor,
+              size: 23,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  hasValue ? value : emptyText,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    height: 1.45,
+                    color: hasValue
+                        ? theme.textTheme.bodyMedium?.color
+                        : theme.textTheme.bodySmall?.color?.withValues(
+                            alpha: 0.55,
+                          ),
+                    fontStyle: hasValue ? FontStyle.normal : FontStyle.italic,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmergencyContactCard extends StatelessWidget {
+  final String name;
+  final String phone;
+
+  const _EmergencyContactCard({
+    required this.name,
+    required this.phone,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasName = name.trim().isNotEmpty;
+    final hasPhone = phone.trim().isNotEmpty;
+    final hasContact = hasName || hasPhone;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: theme.dividerColor.withValues(alpha: 0.15),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: Colors.red.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: const Icon(
+              Icons.contact_phone_outlined,
+              color: Colors.redAccent,
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Экстренный контакт',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 9),
+                if (hasContact) ...[
+                  if (hasName)
+                    Text(
+                      name,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  if (hasPhone) ...[
+                    if (hasName) const SizedBox(height: 5),
+                    Text(
+                      phone,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ] else
+                  Text(
+                    'Контактное лицо не указано',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.textTheme.bodySmall?.color?.withValues(
+                        alpha: 0.55,
+                      ),
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

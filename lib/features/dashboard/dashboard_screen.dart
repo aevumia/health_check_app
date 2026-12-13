@@ -8,43 +8,83 @@ import '../../shared/widgets/section_header.dart';
 import '../../shared/widgets/status_badge.dart';
 import '../bmi/bmi_screen.dart';
 import '../health_plan/add_examination_screen.dart';
+import '../health_plan/examination_service.dart';
 import '../health_dynamics/add_result_screen.dart';
 import '../reminders/reminders_calendar_screen.dart';
 import '../vaccinations/vaccination_calendar_screen.dart';
 import '../family/family_screen.dart';
 import '../profile/profile_screen.dart';
 
-class DashboardScreen extends StatelessWidget {
+class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
-  void _openScreen(BuildContext context, Widget screen) {
-    Navigator.push(
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen>
+    with WidgetsBindingObserver {
+  final HealthEventStore _store = HealthEventStore.instance;
+
+  bool _isAddingExamination = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _openScreen(Widget screen) async {
+    await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
+
+    if (!mounted) return;
+
+    setState(() {});
   }
 
-  void _openReminders(BuildContext context) {
-    _openScreen(context, const RemindersCalendarScreen());
+  Future<void> _openReminders() async {
+    await _openScreen(const RemindersCalendarScreen());
   }
 
-  void _openVaccinations(BuildContext context) {
-    _openScreen(context, const VaccinationCalendarScreen());
+  Future<void> _openVaccinations() async {
+    await _openScreen(const VaccinationCalendarScreen());
   }
 
-  void _openFamily(BuildContext context) {
-    _openScreen(context, const FamilyScreen());
+  Future<void> _openFamily() async {
+    await _openScreen(const FamilyScreen());
   }
 
-  void _openProfile(BuildContext context) {
-    _openScreen(context, const ProfileScreen());
+  Future<void> _openProfile() async {
+    await _openScreen(const ProfileScreen());
   }
 
-  void _openBmi(BuildContext context) {
-    _openScreen(context, const BmiScreen());
+  Future<void> _openBmi() async {
+    await _openScreen(const BmiScreen());
   }
 
-  Future<void> _addExamination(BuildContext context) async {
+  Future<void> _addResult() async {
+    await _openScreen(const AddResultScreen());
+  }
+
+  Future<void> _addExamination() async {
+    if (_isAddingExamination) return;
+
     final result = await Navigator.push<AddExaminationResult>(
       context,
       MaterialPageRoute(
@@ -52,50 +92,110 @@ class DashboardScreen extends StatelessWidget {
       ),
     );
 
-    if (!context.mounted || result == null) return;
+    if (!mounted || result == null) return;
 
-    HealthEventStore.instance.addEvent(
-      HealthEvent(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
-        title: result.title,
-        category: result.category,
-        date: DateUtils.dateOnly(result.date),
-        subtitle: _buildSubtitle(result),
-        status: _convertStatus(result.status),
-        icon: _getCategoryIcon(result.category),
-        doctor: result.doctor,
-        clinic: result.clinic,
-        notes: result.notes,
-      ),
-    );
+    await _saveExamination(result);
+  }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('«${result.title}» добавлено в план'),
-        behavior: SnackBarBehavior.floating,
+  Future<void> _saveExamination(
+    AddExaminationResult result,
+  ) async {
+    if (_isAddingExamination) return;
+
+    setState(() {
+      _isAddingExamination = true;
+    });
+
+    try {
+      final saved = await ExaminationService.instance
+          .createExamination(result);
+
+      if (!mounted) return;
+
+      final id = saved['id']?.toString();
+
+      if (id == null || id.isEmpty) {
+        throw Exception(
+          'Сервер не вернул ID сохранённого обследования.',
+        );
+      }
+
+      _store.addEvent(_eventFromJson(saved));
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('«${result.title}» сохранено в плане'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+          backgroundColor: Theme.of(context).colorScheme.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isAddingExamination = false;
+        });
+      }
+    }
+  }
+
+  HealthEvent _eventFromJson(Map<String, dynamic> json) {
+    final title = json['title']?.toString() ?? 'Обследование';
+    final category = json['category']?.toString() ?? 'Другое';
+
+    final dateValue = json['scheduled_date']?.toString();
+
+    final date = dateValue != null
+        ? DateUtils.dateOnly(DateTime.parse(dateValue))
+        : DateUtils.dateOnly(DateTime.now());
+
+    final doctor = json['doctor']?.toString() ?? '';
+    final clinic = json['clinic']?.toString() ?? '';
+    final notes = json['notes']?.toString() ?? '';
+
+    final subtitleParts = <String>[];
+
+    if (doctor.trim().isNotEmpty) {
+      subtitleParts.add(doctor.trim());
+    }
+
+    if (clinic.trim().isNotEmpty) {
+      subtitleParts.add(clinic.trim());
+    }
+
+    return HealthEvent(
+      id: json['id'].toString(),
+      title: title,
+      category: category,
+      date: date,
+      subtitle: subtitleParts.isEmpty
+          ? category
+          : subtitleParts.join(' • '),
+      status: _convertBackendStatus(
+        json['status']?.toString() ?? 'planned',
       ),
+      icon: _getCategoryIcon(category),
+      doctor: doctor,
+      clinic: clinic,
+      notes: notes,
     );
   }
 
-  String _buildSubtitle(AddExaminationResult result) {
-    final parts = <String>[];
-
-    if (result.doctor.trim().isNotEmpty) {
-      parts.add(result.doctor.trim());
-    }
-
-    if (result.clinic.trim().isNotEmpty) {
-      parts.add(result.clinic.trim());
-    }
-
-    return parts.isEmpty ? result.category : parts.join(' • ');
-  }
-
-  EventStatus _convertStatus(String status) {
+  EventStatus _convertBackendStatus(String status) {
     switch (status) {
-      case 'Выполнено':
+      case 'completed':
         return EventStatus.completed;
-      case 'Просрочено':
+      case 'overdue':
         return EventStatus.overdue;
       default:
         return EventStatus.upcoming;
@@ -147,34 +247,35 @@ class DashboardScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final store = HealthEventStore.instance;
-
     return AnimatedBuilder(
-      animation: store,
+      animation: _store,
       builder: (context, child) {
         final user = AppUserData.instance.user;
         final firstName = user.firstName;
 
-        final events = store.events;
+        final events = _store.events;
 
-        final upcomingCount = events
-            .where((event) => event.status == EventStatus.upcoming)
-            .length;
+        final today = DateUtils.dateOnly(DateTime.now());
 
-        final overdueCount = events
-            .where((event) => event.status == EventStatus.overdue)
-            .length;
+        final upcomingCount = events.where((event) {
+          return event.status == EventStatus.upcoming &&
+              !DateUtils.dateOnly(event.date).isBefore(today);
+        }).length;
+
+        final overdueCount = events.where((event) {
+          return event.status == EventStatus.overdue ||
+              (event.status == EventStatus.upcoming &&
+                  DateUtils.dateOnly(event.date).isBefore(today));
+        }).length;
 
         final completedCount = events
             .where((event) => event.status == EventStatus.completed)
             .length;
 
-        final today = DateUtils.dateOnly(DateTime.now());
-
-        final upcomingEvents = store.getSortedEvents()
+        final upcomingEvents = _store.getSortedEvents()
             .where((event) {
               return event.status == EventStatus.upcoming &&
-                  !event.date.isBefore(today);
+                  !DateUtils.dateOnly(event.date).isBefore(today);
             })
             .take(3)
             .toList();
@@ -229,7 +330,7 @@ class DashboardScreen extends StatelessWidget {
               SectionHeader(
                 title: 'Ближайшие события',
                 actionText: 'Все',
-                onAction: () => _openReminders(context),
+                onAction: _openReminders,
               ),
 
               const SizedBox(height: 12),
@@ -245,7 +346,7 @@ class DashboardScreen extends StatelessWidget {
                       title: event.title,
                       subtitle: _formatDate(event.date),
                       category: event.category,
-                      onTap: () => _openReminders(context),
+                      onTap: _openReminders,
                     ),
                   ),
                 ),
@@ -270,12 +371,7 @@ class DashboardScreen extends StatelessWidget {
                       icon: Icons.add_chart_outlined,
                       title: 'Добавить анализ',
                       subtitle: 'Внести результат',
-                      onTap: () {
-                        _openScreen(
-                          context,
-                          const AddResultScreen(),
-                        );
-                      },
+                      onTap: _addResult,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -284,7 +380,7 @@ class DashboardScreen extends StatelessWidget {
                       icon: Icons.calendar_month_outlined,
                       title: 'Обследование',
                       subtitle: 'Добавить в план',
-                      onTap: () => _addExamination(context),
+                      onTap: _addExamination,
                     ),
                   ),
                 ],
@@ -303,7 +399,7 @@ class DashboardScreen extends StatelessWidget {
                 icon: Icons.family_restroom_outlined,
                 title: 'Моя семья',
                 subtitle: 'Управление профилями близких',
-                onTap: () => _openFamily(context),
+                onTap: _openFamily,
               ),
 
               const SizedBox(height: 12),
@@ -312,7 +408,7 @@ class DashboardScreen extends StatelessWidget {
                 icon: Icons.vaccines_outlined,
                 title: 'Календарь прививок',
                 subtitle: 'Планирование и история вакцинации',
-                onTap: () => _openVaccinations(context),
+                onTap: _openVaccinations,
               ),
 
               const SizedBox(height: 12),
@@ -321,7 +417,7 @@ class DashboardScreen extends StatelessWidget {
                 icon: Icons.person_outline,
                 title: 'Мой профиль',
                 subtitle: 'Личные данные и медицинский паспорт',
-                onTap: () => _openProfile(context),
+                onTap: _openProfile,
               ),
 
               const SizedBox(height: 24),
@@ -365,7 +461,7 @@ class DashboardScreen extends StatelessWidget {
         ),
         InkWell(
           borderRadius: BorderRadius.circular(30),
-          onTap: () => _openProfile(context),
+          onTap: _openProfile,
           child: CircleAvatar(
             radius: 25,
             backgroundColor: colors.primaryContainer,
@@ -436,7 +532,7 @@ class DashboardScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           InkWell(
-            onTap: () => _openProfile(context),
+            onTap: _openProfile,
             child: const Row(
               children: [
                 Icon(
@@ -540,7 +636,7 @@ class DashboardScreen extends StatelessWidget {
     return AppCard(
       padding: const EdgeInsets.all(18),
       borderRadius: 20,
-      onTap: () => _openBmi(context),
+      onTap: _openBmi,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

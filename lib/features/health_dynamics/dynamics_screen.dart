@@ -1,10 +1,13 @@
+
 import 'package:flutter/material.dart';
 
 import '../../shared/widgets/app_card.dart';
 import '../../shared/widgets/section_header.dart';
 import '../../shared/widgets/status_badge.dart';
+import '../bmi/bmi_measurement_store.dart';
 import 'add_result_screen.dart';
 import 'health_metric_model.dart';
+import 'health_metric_service.dart';
 import 'metric_details_screen.dart';
 
 class DynamicsScreen extends StatefulWidget {
@@ -24,92 +27,310 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
     '1 год',
   ];
 
-  late List<_Metric> metrics;
+  final HealthMetricService _metricService = HealthMetricService();
+
+  final BmiMeasurementStore _bmiStore =
+      BmiMeasurementStore.instance;
+
+  List<_Metric> metrics = [];
+
+  bool _isBmiLoading = false;
+  bool _bmiLoaded = false;
+  String? _bmiError;
+
+  bool _isMetricsLoading = false;
+  String? _metricsError;
 
   @override
   void initState() {
     super.initState();
-    metrics = _createDemoMetrics();
+
+    _bmiStore.addListener(_onBmiStoreChanged);
+
+    _loadMetricsHistory();
+    _loadBmiHistory();
   }
 
-  List<_Metric> _createDemoMetrics() {
-    final now = DateTime.now();
+  @override
+  void dispose() {
+    _bmiStore.removeListener(_onBmiStoreChanged);
+    super.dispose();
+  }
 
-    List<MetricResult> createResults(
-      String name,
-      String unit,
-      List<double> values,
-    ) {
-      return List.generate(values.length, (index) {
-        final monthsAgo = values.length - index - 1;
+  // ============================================================
+  // СИНХРОНИЗАЦИЯ С ХРАНИЛИЩЕМ ИМТ
+  // ============================================================
 
-        return MetricResult(
-          id: '${name.hashCode}_$index',
-          metricName: name,
-          unit: unit,
-          value: values[index],
-          date: DateTime(
-            now.year,
-            now.month - monthsAgo,
-            1,
-          ),
-          laboratory: 'Демонстрационные данные',
-        );
-      });
+  void _onBmiStoreChanged() {
+    if (!mounted) return;
+
+    _syncBmiMetricsFromStore();
+  }
+
+  void _syncBmiMetricsFromStore() {
+    final measurements = _bmiStore.measurements;
+
+    final weightResults = <MetricResult>[];
+    final bmiResults = <MetricResult>[];
+
+    for (final item in measurements) {
+      weightResults.add(
+        MetricResult(
+          id: '${item.id}_weight',
+          metricName: 'Вес',
+          unit: 'кг',
+          value: item.weightKg,
+          date: item.date,
+          laboratory: 'Health Check',
+        ),
+      );
+
+      bmiResults.add(
+        MetricResult(
+          id: item.id,
+          metricName: 'ИМТ',
+          unit: 'кг/м²',
+          value: item.bmi,
+          date: item.date,
+          laboratory: 'Health Check',
+        ),
+      );
     }
 
-    return [
-      _Metric(
-        title: 'Вес',
-        unit: 'кг',
-        icon: Icons.monitor_weight_outlined,
-        color: const Color(0xFF6594C7),
-        results: createResults(
-          'Вес',
-          'кг',
-          [67, 66, 66.5, 65.2, 65, 64.2],
+    final latestBmi = measurements.isEmpty
+        ? null
+        : measurements.last.bmi;
+
+    final latestCategory = latestBmi == null
+        ? 'Пока нет измерений'
+        : _bmiCategoryFromValue(latestBmi);
+
+    if (!mounted) return;
+
+    setState(() {
+      metrics.removeWhere((metric) => metric.isBmi);
+
+      metrics.insertAll(0, [
+        _Metric(
+          id: 'bmi',
+          isBmi: true,
+          title: 'ИМТ',
+          unit: 'кг/м²',
+          icon: Icons.monitor_heart_outlined,
+          color: const Color(0xFF6594C7),
+          results: bmiResults,
+          referenceRange: 'Информационный показатель',
+          change: latestCategory,
         ),
-        referenceRange: 'Не задан',
-      ),
-      _Metric(
-        title: 'Артериальное давление',
-        unit: 'мм рт. ст.',
-        displayValue: '120/80',
-        icon: Icons.favorite_outline,
-        color: const Color(0xFFD96B6B),
-        results: createResults(
-          'Артериальное давление',
-          'мм рт. ст.',
-          [125, 122, 124, 118, 121, 120],
+        _Metric(
+          id: 'weight',
+          isBmi: true,
+          title: 'Вес',
+          unit: 'кг',
+          icon: Icons.monitor_weight_outlined,
+          color: const Color(0xFF247C69),
+          results: weightResults,
+          referenceRange: 'История измерений',
+          change: weightResults.isEmpty
+              ? 'Пока нет измерений'
+              : 'Последнее измерение',
         ),
-        referenceRange: 'Смотрите индивидуальные рекомендации врача',
-      ),
-      _Metric(
-        title: 'Пульс',
-        unit: 'уд/мин',
-        icon: Icons.monitor_heart_outlined,
-        color: const Color(0xFF247C69),
-        results: createResults(
-          'Пульс',
-          'уд/мин',
-          [78, 75, 76, 73, 70, 72],
-        ),
-        referenceRange: 'Не задан',
-      ),
-      _Metric(
-        title: 'Сон',
-        unit: 'часов',
-        icon: Icons.nightlight_outlined,
-        color: const Color(0xFF9B83C7),
-        results: createResults(
-          'Сон',
-          'часов',
-          [6, 6.5, 7, 7.2, 7, 7.5],
-        ),
-        referenceRange: 'Не задан',
-      ),
-    ];
+      ]);
+
+      _bmiLoaded = true;
+    });
   }
+
+  String _bmiCategoryFromValue(double? bmi) {
+    if (bmi == null) {
+      return 'Категория не определена';
+    }
+
+    if (bmi < 18.5) {
+      return 'Недостаточная масса тела';
+    }
+
+    if (bmi < 25) {
+      return 'Нормальная масса тела';
+    }
+
+    if (bmi < 30) {
+      return 'Избыточная масса тела';
+    }
+
+    return 'Ожирение';
+  }
+
+  // ============================================================
+  // ЗАГРУЗКА ПОКАЗАТЕЛЕЙ ИЗ BACKEND
+  // ============================================================
+
+  Future<void> _loadMetricsHistory() async {
+    if (!mounted) return;
+
+    setState(() {
+      _isMetricsLoading = true;
+      _metricsError = null;
+    });
+
+    try {
+      final profileId = await _metricService.getSelfProfileId();
+
+      final healthMetrics = await _metricService.getMetrics(
+        profileId,
+      );
+
+      final loadedMetrics = await Future.wait(
+        healthMetrics.map((healthMetric) async {
+          final results = await _metricService.getMetricResults(
+            profileId: profileId,
+            metricId: healthMetric.id,
+          );
+
+          final enrichedResults = results.map((result) {
+            return result.copyWith(
+              metricName: healthMetric.name,
+              unit: healthMetric.unit,
+            );
+          }).toList()
+            ..sort((a, b) => a.date.compareTo(b.date));
+
+          final latestResult = enrichedResults.isEmpty
+              ? null
+              : enrichedResults.last;
+
+          return _Metric(
+            id: healthMetric.id,
+            title: healthMetric.name,
+            unit: healthMetric.unit,
+            icon: _metricIcon(healthMetric.name),
+            color: _metricColor(healthMetric.name),
+            results: enrichedResults,
+            referenceRange: latestResult?.referenceRange ?? '',
+            change: enrichedResults.isEmpty
+                ? 'Пока нет измерений'
+                : 'Последнее измерение',
+          );
+        }),
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        metrics.removeWhere((metric) => !metric.isBmi);
+
+        metrics.addAll(loadedMetrics);
+
+        _isMetricsLoading = false;
+        _metricsError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isMetricsLoading = false;
+        _metricsError = error.toString();
+      });
+    }
+  }
+
+  // ============================================================
+  // ИКОНКИ И ЦВЕТА ПОКАЗАТЕЛЕЙ
+  // ============================================================
+
+  IconData _metricIcon(String name) {
+    final normalized = name.toLowerCase();
+
+    if (normalized.contains('давлен')) {
+      return Icons.favorite_outline;
+    }
+
+    if (normalized.contains('пульс')) {
+      return Icons.monitor_heart_outlined;
+    }
+
+    if (normalized.contains('глюкоз') ||
+        normalized.contains('сахар')) {
+      return Icons.water_drop_outlined;
+    }
+
+    if (normalized.contains('холестерин')) {
+      return Icons.bloodtype_outlined;
+    }
+
+    if (normalized.contains('гемоглобин')) {
+      return Icons.science_outlined;
+    }
+
+    if (normalized.contains('вес')) {
+      return Icons.monitor_weight_outlined;
+    }
+
+    return Icons.science_outlined;
+  }
+
+  Color _metricColor(String name) {
+    final normalized = name.toLowerCase();
+
+    if (normalized.contains('давлен')) {
+      return const Color(0xFFD96B6B);
+    }
+
+    if (normalized.contains('пульс')) {
+      return const Color(0xFF247C69);
+    }
+
+    if (normalized.contains('глюкоз') ||
+        normalized.contains('сахар')) {
+      return const Color(0xFFE0A44F);
+    }
+
+    if (normalized.contains('холестерин')) {
+      return const Color(0xFF9B83C7);
+    }
+
+    return const Color(0xFF6594C7);
+  }
+
+  // ============================================================
+  // ЗАГРУЗКА ИСТОРИИ ВЕСА И ИМТ ЧЕРЕЗ STORE
+  // ============================================================
+
+  Future<void> _loadBmiHistory() async {
+    if (!mounted) return;
+
+    setState(() {
+      _isBmiLoading = true;
+      _bmiError = null;
+    });
+
+    try {
+      final profileId = await _metricService.getSelfProfileId();
+
+      await _bmiStore.loadFromBackend(profileId);
+
+      if (!mounted) return;
+
+      _syncBmiMetricsFromStore();
+
+      setState(() {
+        _bmiLoaded = true;
+        _isBmiLoading = false;
+        _bmiError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isBmiLoading = false;
+        _bmiError = error.toString();
+      });
+    }
+  }
+
+  // ============================================================
+  // ОБЩИЕ МЕТОДЫ
+  // ============================================================
 
   int get totalResults {
     return metrics.fold(
@@ -131,38 +352,17 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
 
     if (!mounted || result == null) return;
 
-    setState(() {
-      final existingIndex = metrics.indexWhere(
-        (item) =>
-            item.title.toLowerCase() ==
-            result.metricName.toLowerCase(),
-      );
+    await Future.wait([
+      _loadBmiHistory(),
+      _loadMetricsHistory(),
+    ]);
 
-      if (existingIndex >= 0) {
-        final existing = metrics[existingIndex];
-
-        existing.results.add(result);
-        existing.displayValue = null;
-        existing.change = 'Последнее измерение';
-      } else {
-        metrics.add(
-          _Metric(
-            title: result.metricName,
-            unit: result.unit,
-            icon: Icons.science_outlined,
-            color: const Color(0xFF6594C7),
-            results: [result],
-            referenceRange: 'Не задан',
-            change: 'Новый показатель',
-          ),
-        );
-      }
-    });
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Результат «${result.metricName}» добавлен',
+          'Результат «${result.metricName}» сохранён',
         ),
         behavior: SnackBarBehavior.floating,
       ),
@@ -170,11 +370,16 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
   }
 
   void _openMetricDetails(_Metric metric) {
+    final latestResult = metric.results.isEmpty
+        ? null
+        : _latestResult(metric);
+
     final healthMetric = HealthMetric(
-      id: metric.title.hashCode.toString(),
+      id: metric.id,
       name: metric.title,
       unit: metric.unit,
-      referenceRange: metric.referenceRange,
+      referenceRange:
+          latestResult?.referenceRange ?? metric.referenceRange,
       results: List<MetricResult>.from(metric.results),
     );
 
@@ -189,10 +394,6 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
   }
 
   String _formatValue(_Metric metric) {
-    if (metric.displayValue != null) {
-      return metric.displayValue!;
-    }
-
     if (metric.results.isEmpty) return '—';
 
     final latest = _latestResult(metric);
@@ -212,7 +413,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
       return value.toStringAsFixed(0);
     }
 
-    return value.toString().replaceAll('.', ',');
+    return value.toStringAsFixed(2).replaceAll('.', ',');
   }
 
   List<double> _chartValues(_Metric metric) {
@@ -229,11 +430,31 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
       _ => 6,
     };
 
-    return sorted
-        .skip(sorted.length > count ? sorted.length - count : 0)
+    final cutoff = DateTime.now().subtract(
+      switch (selectedPeriod) {
+        '1 месяц' => const Duration(days: 30),
+        '3 месяца' => const Duration(days: 90),
+        '6 месяцев' => const Duration(days: 183),
+        '1 год' => const Duration(days: 365),
+        _ => const Duration(days: 183),
+      },
+    );
+
+    final filtered = sorted
+        .where((result) => !result.date.isBefore(cutoff))
+        .toList();
+
+    final selected = filtered.isEmpty ? sorted : filtered;
+
+    return selected
+        .skip(selected.length > count ? selected.length - count : 0)
         .map((result) => result.value)
         .toList();
   }
+
+  // ============================================================
+  // ОСНОВНОЙ ЭКРАН
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {
@@ -255,6 +476,21 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
           _buildSummary(context),
 
           const SizedBox(height: 26),
+
+          if (_bmiError != null) ...[
+            _buildBmiError(context),
+            const SizedBox(height: 16),
+          ],
+
+          if (_metricsError != null) ...[
+            _buildMetricsError(context),
+            const SizedBox(height: 16),
+          ],
+
+          if (_isMetricsLoading) ...[
+            const LinearProgressIndicator(),
+            const SizedBox(height: 16),
+          ],
 
           SectionHeader(
             title: 'Показатели',
@@ -287,6 +523,20 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
           ),
 
           const SizedBox(height: 18),
+
+          if (metrics.isEmpty &&
+              !_isMetricsLoading &&
+              !_isBmiLoading)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Пока нет показателей здоровья.\n'
+                  'Добавьте первый результат измерения.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
 
           ...metrics.map(
             (metric) => Padding(
@@ -321,14 +571,109 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
     );
   }
 
-  Widget _buildSummary(BuildContext context) {
+  // ============================================================
+  // ОШИБКИ ЗАГРУЗКИ
+  // ============================================================
+
+  Widget _buildBmiError(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
     return AppCard(
+      padding: const EdgeInsets.all(16),
+      borderRadius: 18,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.error_outline,
+                color: Colors.redAccent,
+              ),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Не удалось загрузить историю веса и ИМТ',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Проверь подключение к серверу и попробуй ещё раз.',
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextButton.icon(
+            onPressed: _isBmiLoading ? null : _loadBmiHistory,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Повторить'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricsError(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return AppCard(
+      padding: const EdgeInsets.all(16),
+      borderRadius: 18,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.error_outline,
+                color: Colors.redAccent,
+              ),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Не удалось загрузить показатели здоровья',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Проверь подключение к серверу и попробуй ещё раз.',
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextButton.icon(
+            onPressed:
+                _isMetricsLoading ? null : _loadMetricsHistory,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Повторить'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // СВОДКА
+  // ============================================================
+
+  Widget _buildSummary(BuildContext context) {
+    return AppCard(
       padding: const EdgeInsets.all(20),
       borderRadius: 22,
-      backgroundColor: colors.primary,
-      borderColor: colors.primary,
+      backgroundColor: Theme.of(context).colorScheme.primary,
+      borderColor: Theme.of(context).colorScheme.primary,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -337,9 +682,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
             color: Colors.white,
             size: 28,
           ),
-
           const SizedBox(height: 14),
-
           const Text(
             'Ваша история здоровья',
             style: TextStyle(
@@ -348,9 +691,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
               fontWeight: FontWeight.w700,
             ),
           ),
-
           const SizedBox(height: 8),
-
           Text(
             'Здесь собраны основные показатели, '
             'которые помогут наблюдать за изменениями со временем.',
@@ -359,9 +700,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
               height: 1.5,
             ),
           ),
-
           const SizedBox(height: 18),
-
           Row(
             children: [
               _summaryItem('${metrics.length}', 'Показателя'),
@@ -369,15 +708,30 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
               _summaryItem('$totalResults', 'Измерений'),
             ],
           ),
-
           const SizedBox(height: 14),
-
-          const StatusBadge(
-            label: 'Есть демонстрационные данные',
+          StatusBadge(
+            label: _isBmiLoading || _isMetricsLoading
+                ? 'Синхронизация...'
+                : _bmiError != null || _metricsError != null
+                    ? 'Есть ошибки загрузки'
+                    : _bmiLoaded
+                        ? 'Данные синхронизированы'
+                        : 'Данные не загружены',
             color: Colors.white,
-            backgroundColor: Color(0x33FFFFFF),
-            icon: Icons.info_outline,
+            backgroundColor: const Color(0x33FFFFFF),
+            icon: _isBmiLoading || _isMetricsLoading
+                ? Icons.sync
+                : _bmiError != null || _metricsError != null
+                    ? Icons.error_outline
+                    : Icons.check_circle_outline,
           ),
+          if (_isBmiLoading || _isMetricsLoading) ...[
+            const SizedBox(height: 14),
+            const LinearProgressIndicator(
+              backgroundColor: Color(0x33FFFFFF),
+              color: Colors.white,
+            ),
+          ],
         ],
       ),
     );
@@ -406,6 +760,10 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
     );
   }
 
+  // ============================================================
+  // КАРТОЧКА ПОКАЗАТЕЛЯ
+  // ============================================================
+
   Widget _metricCard(BuildContext context, _Metric metric) {
     final colors = Theme.of(context).colorScheme;
     final values = _chartValues(metric);
@@ -430,9 +788,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                   color: metric.color,
                 ),
               ),
-
               const SizedBox(width: 12),
-
               Expanded(
                 child: Text(
                   metric.title,
@@ -441,7 +797,6 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                   ),
                 ),
               ),
-
               PopupMenuButton<String>(
                 icon: Icon(
                   Icons.more_horiz,
@@ -467,9 +822,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 18),
-
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -480,9 +833,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                   fontWeight: FontWeight.w800,
                 ),
               ),
-
               const SizedBox(width: 7),
-
               Padding(
                 padding: const EdgeInsets.only(bottom: 5),
                 child: Text(
@@ -492,9 +843,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                   ),
                 ),
               ),
-
               const Spacer(),
-
               Text(
                 selectedPeriod,
                 style: TextStyle(
@@ -504,9 +853,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 14),
-
           SizedBox(
             height: 85,
             width: double.infinity,
@@ -520,7 +867,9 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                   )
                 : Center(
                     child: Text(
-                      'Добавьте ещё результаты для графика',
+                      metric.results.isEmpty
+                          ? 'Пока нет измерений'
+                          : 'Добавьте ещё результаты для графика',
                       style: TextStyle(
                         color: colors.onSurfaceVariant,
                         fontSize: 12,
@@ -528,9 +877,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                     ),
                   ),
           ),
-
           const SizedBox(height: 12),
-
           Row(
             children: [
               Icon(
@@ -538,9 +885,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                 color: metric.color,
                 size: 18,
               ),
-
               const SizedBox(width: 6),
-
               Expanded(
                 child: Text(
                   metric.change,
@@ -550,7 +895,6 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                   ),
                 ),
               ),
-
               TextButton(
                 onPressed: () => _openMetricDetails(metric),
                 child: const Text('Подробнее'),
@@ -561,6 +905,10 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
       ),
     );
   }
+
+  // ============================================================
+  // ПОСЛЕДНИЕ ИЗМЕРЕНИЯ
+  // ============================================================
 
   Widget _buildHistory(BuildContext context) {
     final allResults = <MetricResult>[];
@@ -585,15 +933,15 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
             title: 'Последние измерения',
             subtitle: 'Недавно внесённые показатели',
           ),
-
           const SizedBox(height: 18),
-
           if (recentResults.isEmpty)
             const Text('Пока нет внесённых результатов')
           else
             ...recentResults.map((result) {
               final metric = metrics.firstWhere(
-                (item) => item.title == result.metricName,
+                (item) => item.results.any(
+                  (itemResult) => itemResult.id == result.id,
+                ),
               );
 
               return _historyRow(
@@ -638,9 +986,7 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                 size: 20,
               ),
             ),
-
             const SizedBox(width: 12),
-
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -661,7 +1007,6 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
                 ],
               ),
             ),
-
             Text(
               value,
               style: const TextStyle(
@@ -682,29 +1027,38 @@ class _DynamicsScreenState extends State<DynamicsScreen> {
   }
 }
 
+// ============================================================
+// МОДЕЛЬ ПОКАЗАТЕЛЯ ДЛЯ ЭКРАНА
+// ============================================================
+
 class _Metric {
+  final String id;
   final String title;
   final String unit;
   final IconData icon;
   final Color color;
   final String referenceRange;
-
   final List<MetricResult> results;
+  final bool isBmi;
 
-  String? displayValue;
   String change;
 
   _Metric({
+    required this.id,
     required this.title,
     required this.unit,
     required this.icon,
     required this.color,
     required this.results,
     required this.referenceRange,
-    this.displayValue,
+    this.isBmi = false,
     this.change = 'Последнее измерение',
   });
 }
+
+// ============================================================
+// ОТРИСОВКА ГРАФИКА
+// ============================================================
 
 class _ChartPainter extends CustomPainter {
   final List<double> values;

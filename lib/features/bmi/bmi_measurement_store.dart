@@ -1,7 +1,7 @@
 
 import 'package:flutter/material.dart';
 
-import '../../core/models/app_user.dart';
+import '../../core/network/api_client.dart';
 
 class BmiMeasurement {
   final String id;
@@ -20,6 +20,20 @@ class BmiMeasurement {
     final heightM = heightCm / 100;
     return weightKg / (heightM * heightM);
   }
+
+  factory BmiMeasurement.fromJson(Map<String, dynamic> json) {
+    return BmiMeasurement(
+      id: json['id'].toString(),
+      weightKg: _parseDouble(json['weight_kg']),
+      heightCm: _parseDouble(json['height_cm']),
+      date: DateTime.parse(json['measured_at'].toString()).toLocal(),
+    );
+  }
+
+  static double _parseDouble(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.parse(value.toString());
+  }
 }
 
 class BmiMeasurementStore extends ChangeNotifier {
@@ -29,6 +43,8 @@ class BmiMeasurementStore extends ChangeNotifier {
       BmiMeasurementStore._();
 
   final List<BmiMeasurement> _measurements = [];
+
+  bool isLoading = false;
 
   List<BmiMeasurement> get measurements {
     final result = [..._measurements];
@@ -45,46 +61,81 @@ class BmiMeasurementStore extends ChangeNotifier {
     return result.first;
   }
 
-  void initializeFromProfile(AppUser user) {
-    if (_measurements.isNotEmpty) return;
+  Future<void> loadFromBackend(String profileId) async {
+    if (profileId.isEmpty) return;
 
-    final weight = user.weightKg;
-    final height = user.heightCm;
+    isLoading = true;
+    notifyListeners();
 
-    if (weight == null ||
-        height == null ||
-        weight <= 0 ||
-        height <= 0) {
-      return;
+    try {
+      final response = await ApiClient.instance.get<dynamic>(
+        '/profiles/$profileId/bmi',
+      );
+
+      final data = response.data;
+
+      if (data is! List) {
+        throw const FormatException(
+          'Некорректный формат истории ИМТ',
+        );
+      }
+
+      final loaded = data.map((item) {
+        return BmiMeasurement.fromJson(
+          Map<String, dynamic>.from(item as Map),
+        );
+      }).toList();
+
+      _measurements
+        ..clear()
+        ..addAll(loaded);
+
+      _measurements.sort(
+        (a, b) => a.date.compareTo(b.date),
+      );
+    } finally {
+      isLoading = false;
+      notifyListeners();
     }
-
-    _measurements.add(
-      BmiMeasurement(
-        id: 'initial_${DateTime.now().microsecondsSinceEpoch}',
-        weightKg: weight,
-        heightCm: height,
-        date: DateTime.now(),
-      ),
-    );
   }
 
-  void addMeasurement({
+  Future<BmiMeasurement> addMeasurement({
+    required String profileId,
     required double weightKg,
     required double heightCm,
-    DateTime? date,
-  }) {
-    if (weightKg <= 0 || heightCm <= 0) return;
+  }) async {
+    if (profileId.isEmpty) {
+      throw Exception('Не найден ID профиля пользователя');
+    }
 
-    _measurements.add(
-      BmiMeasurement(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
-        weightKg: weightKg,
-        heightCm: heightCm,
-        date: date ?? DateTime.now(),
-      ),
+    if (weightKg <= 0 || heightCm <= 0) {
+      throw ArgumentError('Некорректные значения измерения');
+    }
+
+    final response = await ApiClient.instance.post<dynamic>(
+      '/profiles/$profileId/bmi',
+      data: {
+        'weight_kg': weightKg,
+        'height_cm': heightCm,
+        'measured_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+
+    final data = Map<String, dynamic>.from(
+      response.data as Map,
+    );
+
+    final measurement = BmiMeasurement.fromJson(data);
+
+    _measurements.add(measurement);
+
+    _measurements.sort(
+      (a, b) => a.date.compareTo(b.date),
     );
 
     notifyListeners();
+
+    return measurement;
   }
 
   List<BmiMeasurement> getMeasurementsForPeriod(
@@ -103,5 +154,14 @@ class BmiMeasurementStore extends ChangeNotifier {
     return measurements
         .where((item) => !item.date.isBefore(startDate))
         .toList();
-  }
+    }
+
+  void replaceMeasurements(List<BmiMeasurement> measurements) {
+  _measurements
+    ..clear()
+    ..addAll(measurements);
+
+  notifyListeners();
+}
+
 }

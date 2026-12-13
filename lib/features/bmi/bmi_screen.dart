@@ -1,7 +1,9 @@
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/models/app_user.dart';
+import '../../core/network/api_client.dart';
 import '../../shared/widgets/app_card.dart';
 import '../../shared/widgets/section_header.dart';
 import '../../shared/widgets/status_badge.dart';
@@ -19,6 +21,10 @@ class _BmiScreenState extends State<BmiScreen> {
 
   String selectedPeriod = '6 месяцев';
 
+  bool _isLoading = true;
+  bool _isSaving = false;
+  String? _loadError;
+
   final periods = const [
     '1 месяц',
     '3 месяца',
@@ -29,8 +35,159 @@ class _BmiScreenState extends State<BmiScreen> {
   @override
   void initState() {
     super.initState();
-    store.initializeFromProfile(AppUserData.instance.user);
+    _loadMeasurements();
   }
+
+  // ============================================================
+  // ЗАГРУЗКА ИСТОРИИ С BACKEND
+  // ============================================================
+
+  Future<void> _loadMeasurements() async {
+    final profileId = AppUserData.instance.user.profileId;
+
+    if (profileId.isEmpty) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _loadError = 'Не найден профиль пользователя.';
+      });
+      return;
+    }
+
+    try {
+      final response = await ApiClient.instance.get<dynamic>(
+        '/profiles/$profileId/bmi',
+      );
+
+      final responseData = response.data;
+
+      List<dynamic> records;
+
+      if (responseData is List) {
+        records = responseData;
+      } else if (responseData is Map<String, dynamic>) {
+        final items = responseData['items'] ??
+            responseData['results'] ??
+            responseData['data'];
+
+        if (items is List) {
+          records = items;
+        } else {
+          records = [];
+        }
+      } else {
+        records = [];
+      }
+
+      final measurements = <BmiMeasurement>[];
+
+      for (final record in records) {
+        if (record is! Map) continue;
+
+        final weight = _toDouble(record['weight_kg']);
+        final height = _toDouble(record['height_cm']);
+        final date = DateTime.tryParse(
+          record['measured_at']?.toString() ?? '',
+        );
+
+        if (weight == null ||
+            height == null ||
+            weight <= 0 ||
+            height <= 0 ||
+            date == null) {
+          continue;
+        }
+
+        measurements.add(
+          BmiMeasurement(
+            id: record['id']?.toString() ??
+                DateTime.now().microsecondsSinceEpoch.toString(),
+            weightKg: weight,
+            heightCm: height,
+            date: date.toLocal(),
+          ),
+        );
+      }
+
+      measurements.sort(
+        (a, b) => a.date.compareTo(b.date),
+      );
+
+      store.replaceMeasurements(measurements);
+
+      // Последнее измерение становится актуальными
+      // значениями веса и роста в профиле.
+      if (measurements.isNotEmpty) {
+        final latest = measurements.last;
+        final user = AppUserData.instance.user;
+
+        user.weightKg = latest.weightKg;
+        user.heightCm = latest.heightCm;
+
+        AppUserData.instance.updateUser(user);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _loadError = null;
+      });
+    } on DioException catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _loadError = _getApiError(error);
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _loadError = 'Не удалось загрузить историю измерений.';
+      });
+    }
+  }
+
+  double? _toDouble(dynamic value) {
+    if (value == null) return null;
+
+    if (value is num) {
+      return value.toDouble();
+    }
+
+    return double.tryParse(
+      value.toString().replaceAll(',', '.'),
+    );
+  }
+
+  String _getApiError(DioException error) {
+    final data = error.response?.data;
+
+    if (data is Map) {
+      final detail = data['detail'];
+
+      if (detail is String && detail.isNotEmpty) {
+        return detail;
+      }
+    }
+
+    if (error.response?.statusCode == 403) {
+      return 'У вас нет прав на просмотр измерений.';
+    }
+
+    if (error.response?.statusCode == 404) {
+      return 'Профиль или история измерений не найдены.';
+    }
+
+    return 'Не удалось связаться с сервером. Проверьте подключение.';
+  }
+
+  // ============================================================
+  // ФОРМАТИРОВАНИЕ
+  // ============================================================
 
   String _formatNumber(double value) {
     return value.toStringAsFixed(1).replaceAll('.', ',');
@@ -43,8 +200,10 @@ class _BmiScreenState extends State<BmiScreen> {
     return '$day.$month.${date.year}';
   }
 
-  // Ориентировочный расчёт жидкости:
-  // 30 мл на 1 кг массы тела.
+  // ============================================================
+  // РАСЧЁТЫ И СТАТУСЫ
+  // ============================================================
+
   double? _calculateDailyWater(double? weightKg) {
     if (weightKg == null || weightKg <= 0) {
       return null;
@@ -93,138 +252,138 @@ class _BmiScreenState extends State<BmiScreen> {
         'специалистом. ИМТ сам по себе не является диагнозом.';
   }
 
+  // ============================================================
+  // ДОБАВЛЕНИЕ ИЗМЕРЕНИЯ
+  // ============================================================
+
   Future<void> _addMeasurement() async {
+    if (!mounted || _isSaving) return;
+
     final user = AppUserData.instance.user;
 
-    final weightController = TextEditingController(
-      text: user.weightKg?.toString() ?? '',
-    );
-
-    final heightController = TextEditingController(
-      text: user.heightCm?.toString() ?? '',
-    );
-
-    final formKey = GlobalKey<FormState>();
-
-    final result = await showDialog<bool>(
+    final result = await showDialog<_BmiMeasurementInput>(
       context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Новое измерение'),
-          content: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: weightController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Вес',
-                    suffixText: 'кг',
-                  ),
-                  validator: (value) {
-                    final number = double.tryParse(
-                      (value ?? '').replaceAll(',', '.'),
-                    );
-
-                    if (number == null ||
-                        number <= 0 ||
-                        number > 500) {
-                      return 'Введите корректный вес';
-                    }
-
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  controller: heightController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Рост',
-                    suffixText: 'см',
-                  ),
-                  validator: (value) {
-                    final number = double.tryParse(
-                      (value ?? '').replaceAll(',', '.'),
-                    );
-
-                    if (number == null ||
-                        number < 50 ||
-                        number > 250) {
-                      return 'Введите корректный рост';
-                    }
-
-                    return null;
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, false),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (formKey.currentState!.validate()) {
-                  Navigator.pop(dialogContext, true);
-                }
-              },
-              child: const Text('Сохранить'),
-            ),
-          ],
+      barrierDismissible: false,
+      builder: (_) {
+        return _AddBmiMeasurementDialog(
+          initialWeight: user.weightKg,
+          initialHeight: user.heightCm,
         );
       },
     );
 
-    if (result != true || !mounted) {
-      weightController.dispose();
-      heightController.dispose();
+    if (!mounted || result == null) return;
+
+    final profileId = user.profileId;
+
+    if (profileId.isEmpty) {
+      _showMessage('Не найден профиль пользователя.');
       return;
     }
 
-    final weight = double.parse(
-      weightController.text.replaceAll(',', '.'),
-    );
+    setState(() {
+      _isSaving = true;
+    });
 
-    final height = double.parse(
-      heightController.text.replaceAll(',', '.'),
-    );
+    try {
+      final measuredAt = DateTime.now().toUtc();
 
-    weightController.dispose();
-    heightController.dispose();
+      final response = await ApiClient.instance.post<dynamic>(
+        '/profiles/$profileId/bmi',
+        data: {
+          'weight_kg': result.weightKg,
+          'height_cm': result.heightCm,
+          'measured_at': measuredAt.toIso8601String(),
+        },
+      );
 
-    store.addMeasurement(
-      weightKg: weight,
-      heightCm: height,
-    );
+      // Проверяем ответ сервера.
+      if (response.data is! Map) {
+        throw Exception('Некорректный ответ сервера.');
+      }
 
-    // Обновляем текущие значения профиля.
-    user.weightKg = weight;
-    user.heightCm = height;
-    AppUserData.instance.updateUser(user);
+      final record = response.data as Map;
 
+      final savedWeight = _toDouble(record['weight_kg']);
+      final savedHeight = _toDouble(record['height_cm']);
+      final savedDate = DateTime.tryParse(
+        record['measured_at']?.toString() ?? '',
+      );
+
+      if (savedWeight == null ||
+          savedHeight == null ||
+          savedDate == null) {
+        throw Exception('Сервер вернул неполные данные измерения.');
+      }
+
+      // Добавляем только подтверждённую сервером запись.
+      final measurement = BmiMeasurement(
+        id: record['id']?.toString() ??
+            DateTime.now().microsecondsSinceEpoch.toString(),
+        weightKg: savedWeight,
+        heightCm: savedHeight,
+        date: savedDate.toLocal(),
+      );
+
+      final updatedMeasurements = [
+        ...store.measurements,
+        measurement,
+      ];
+
+      updatedMeasurements.sort(
+        (a, b) => a.date.compareTo(b.date),
+      );
+
+      store.replaceMeasurements(updatedMeasurements);
+
+      // Обновляем профиль только после успешного POST.
+      user.weightKg = savedWeight;
+      user.heightCm = savedHeight;
+
+      AppUserData.instance.updateUser(user);
+
+      if (!mounted) return;
+
+      setState(() {
+        _isSaving = false;
+      });
+
+      _showMessage('Измерение сохранено');
+    } on DioException catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isSaving = false;
+      });
+
+      _showMessage(_getApiError(error));
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isSaving = false;
+      });
+
+      _showMessage(
+        'Не удалось сохранить измерение. Попробуйте ещё раз.',
+      );
+    }
+  }
+
+  void _showMessage(String message) {
     if (!mounted) return;
 
-    setState(() {});
-
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Измерение сохранено'),
+      SnackBar(
+        content: Text(message),
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
+
+  // ============================================================
+  // ОСНОВНОЙ ЭКРАН
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {
@@ -238,116 +397,225 @@ class _BmiScreenState extends State<BmiScreen> {
             store.getMeasurementsForPeriod(selectedPeriod);
 
         final latest = store.latest;
-
         final bmi = latest?.bmi ?? user.bmi;
-
         final isChild = age != null && age < 18;
 
         return Scaffold(
           appBar: AppBar(
             title: const Text('Индекс массы тела'),
+            actions: [
+              IconButton(
+                tooltip: 'Обновить историю',
+                onPressed: _isLoading ? null : _loadMeasurements,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
           ),
           floatingActionButton: FloatingActionButton.extended(
-            onPressed: _addMeasurement,
-            icon: const Icon(Icons.add),
-            label: const Text('Измерить'),
+            onPressed: _isSaving ? null : _addMeasurement,
+            icon: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.add),
+            label: Text(_isSaving ? 'Сохранение...' : 'Измерить'),
           ),
           body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
-              children: [
-                _buildMainCard(context, bmi, age, isChild),
+            child: _isLoading
+                ? const Center(
+                    child: CircularProgressIndicator(),
+                  )
+                : _loadError != null && store.measurements.isEmpty
+                    ? _buildLoadError(context)
+                    : ListView(
+                        padding: const EdgeInsets.fromLTRB(
+                          20,
+                          12,
+                          20,
+                          100,
+                        ),
+                        children: [
+                          if (_loadError != null) ...[
+                            _buildWarning(context, _loadError!),
+                            const SizedBox(height: 16),
+                          ],
 
-                const SizedBox(height: 24),
+                          _buildMainCard(
+                            context,
+                            bmi,
+                            age,
+                            isChild,
+                          ),
 
-                const SectionHeader(
-                  title: 'Что означает результат',
-                  subtitle: 'Информация о вашем показателе',
-                ),
+                          const SizedBox(height: 24),
 
-                const SizedBox(height: 12),
+                          const SectionHeader(
+                            title: 'Что означает результат',
+                            subtitle: 'Информация о вашем показателе',
+                          ),
 
-                _buildExplanation(
-                  context,
-                  bmi,
-                  isChild,
-                ),
+                          const SizedBox(height: 12),
 
-                const SizedBox(height: 24),
+                          _buildExplanation(
+                            context,
+                            bmi,
+                            isChild,
+                          ),
 
-                const SectionHeader(
-                  title: 'Динамика показателей',
-                  subtitle: 'Изменения веса и ИМТ во времени',
-                ),
+                          const SizedBox(height: 24),
 
-                const SizedBox(height: 14),
+                          const SectionHeader(
+                            title: 'Динамика показателей',
+                            subtitle: 'Изменения веса и ИМТ во времени',
+                          ),
 
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: periods.map((period) {
-                    return ChoiceChip(
-                      label: Text(period),
-                      selected: selectedPeriod == period,
-                      onSelected: (_) {
-                        setState(() {
-                          selectedPeriod = period;
-                        });
-                      },
-                    );
-                  }).toList(),
-                ),
+                          const SizedBox(height: 14),
 
-                const SizedBox(height: 16),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: periods.map((period) {
+                              return ChoiceChip(
+                                label: Text(period),
+                                selected: selectedPeriod == period,
+                                onSelected: (_) {
+                                  setState(() {
+                                    selectedPeriod = period;
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
 
-                _buildChartCard(
-                  context,
-                  title: 'Динамика ИМТ',
-                  unit: 'кг/м²',
-                  values: measurements
-                      .map((item) => item.bmi)
-                      .toList(),
-                ),
+                          const SizedBox(height: 16),
 
-                const SizedBox(height: 12),
+                          _buildChartCard(
+                            context,
+                            title: 'Динамика ИМТ',
+                            unit: 'кг/м²',
+                            values: measurements
+                                .map((item) => item.bmi)
+                                .toList(),
+                          ),
 
-                _buildChartCard(
-                  context,
-                  title: 'Изменение веса',
-                  unit: 'кг',
-                  values: measurements
-                      .map((item) => item.weightKg)
-                      .toList(),
-                ),
+                          const SizedBox(height: 12),
 
-                const SizedBox(height: 24),
+                          _buildChartCard(
+                            context,
+                            title: 'Изменение веса',
+                            unit: 'кг',
+                            values: measurements
+                                .map((item) => item.weightKg)
+                                .toList(),
+                          ),
 
-                const SectionHeader(
-                  title: 'Рекомендации',
-                  subtitle: 'Общие принципы заботы о здоровье',
-                ),
+                          const SizedBox(height: 24),
 
-                const SizedBox(height: 12),
+                          const SectionHeader(
+                            title: 'Рекомендации',
+                            subtitle: 'Общие принципы заботы о здоровье',
+                          ),
 
-                _buildRecommendations(context, isChild),
+                          const SizedBox(height: 12),
 
-                const SizedBox(height: 24),
+                          _buildRecommendations(context, isChild),
 
-                const SectionHeader(
-                  title: 'История измерений',
-                  subtitle: 'Сохранённые результаты',
-                ),
+                          const SizedBox(height: 24),
 
-                const SizedBox(height: 12),
+                          const SectionHeader(
+                            title: 'История измерений',
+                            subtitle: 'Сохранённые результаты',
+                          ),
 
-                _buildHistory(context),
-              ],
-            ),
+                          const SizedBox(height: 12),
+
+                          _buildHistory(context),
+                        ],
+                      ),
           ),
         );
       },
     );
   }
+
+  Widget _buildLoadError(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.cloud_off_outlined,
+              size: 44,
+              color: colors.onSurfaceVariant,
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Не удалось загрузить измерения',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 17,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _loadError ?? '',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () {
+                setState(() {
+                  _isLoading = true;
+                  _loadError = null;
+                });
+                _loadMeasurements();
+              },
+              icon: const Icon(Icons.refresh),
+              label: const Text('Повторить'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWarning(BuildContext context, String message) {
+    final colors = Theme.of(context).colorScheme;
+
+    return AppCard(
+      child: Row(
+        children: [
+          Icon(Icons.warning_amber_outlined, color: colors.error),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(color: colors.onSurface),
+            ),
+          ),
+          IconButton(
+            onPressed: _loadMeasurements,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // ОСНОВНАЯ КАРТОЧКА ИМТ
+  // ============================================================
 
   Widget _buildMainCard(
     BuildContext context,
@@ -360,6 +628,8 @@ class _BmiScreenState extends State<BmiScreen> {
     final statusColor = bmi == null
         ? colors.onSurfaceVariant
         : _getStatusColor(context, bmi);
+
+    final user = AppUserData.instance.user;
 
     return AppCard(
       padding: const EdgeInsets.all(22),
@@ -386,9 +656,7 @@ class _BmiScreenState extends State<BmiScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 20),
-
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -409,9 +677,7 @@ class _BmiScreenState extends State<BmiScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 12),
-
           if (bmi != null && !isChild)
             StatusBadge(
               label: _getStatus(bmi),
@@ -424,9 +690,7 @@ class _BmiScreenState extends State<BmiScreen> {
               color: Colors.white,
               backgroundColor: Color(0x33FFFFFF),
             ),
-
           const SizedBox(height: 18),
-
           if (bmi == null)
             const Text(
               'Добавьте рост и вес, чтобы рассчитать ИМТ.',
@@ -461,25 +725,22 @@ class _BmiScreenState extends State<BmiScreen> {
                 height: 1.5,
               ),
             ),
-
           const SizedBox(height: 18),
-
           const Divider(color: Color(0x55FFFFFF)),
-
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _whiteInfo(
                 'Рост',
-                AppUserData.instance.user.heightCm == null
+                user.heightCm == null
                     ? '—'
-                    : '${AppUserData.instance.user.heightCm!.toStringAsFixed(0)} см',
+                    : '${user.heightCm!.toStringAsFixed(0)} см',
               ),
               _whiteInfo(
                 'Вес',
-                AppUserData.instance.user.weightKg == null
+                user.weightKg == null
                     ? '—'
-                    : '${AppUserData.instance.user.weightKg!.toStringAsFixed(1)} кг',
+                    : '${user.weightKg!.toStringAsFixed(1)} кг',
               ),
               _whiteInfo(
                 'Возраст',
@@ -514,6 +775,10 @@ class _BmiScreenState extends State<BmiScreen> {
       ],
     );
   }
+
+  // ============================================================
+  // ПОЯСНЕНИЕ РЕЗУЛЬТАТА
+  // ============================================================
 
   Widget _buildExplanation(
     BuildContext context,
@@ -608,15 +873,16 @@ class _BmiScreenState extends State<BmiScreen> {
     );
   }
 
+  // ============================================================
+  // РЕКОМЕНДАЦИИ
+  // ============================================================
+
   Widget _buildRecommendations(
     BuildContext context,
     bool isChild,
   ) {
     final user = AppUserData.instance.user;
     final latest = store.latest;
-
-    // Используем вес последнего измерения.
-    // Если измерений нет — вес из профиля.
     final currentWeight = latest?.weightKg ?? user.weightKg;
 
     if (isChild) {
@@ -649,9 +915,7 @@ class _BmiScreenState extends State<BmiScreen> {
           'Старайтесь придерживаться разнообразного рациона '
               'и регулярного режима питания.',
         ),
-
         const SizedBox(height: 10),
-
         _recommendationCard(
           context,
           Icons.directions_walk_outlined,
@@ -659,17 +923,13 @@ class _BmiScreenState extends State<BmiScreen> {
           'Выбирайте подходящую физическую активность '
               'и увеличивайте нагрузку постепенно.',
         ),
-
         const SizedBox(height: 10),
-
         _buildWaterRecommendation(
           context,
           currentWeight,
           false,
         ),
-
         const SizedBox(height: 10),
-
         _recommendationCard(
           context,
           Icons.monitor_weight_outlined,
@@ -677,9 +937,7 @@ class _BmiScreenState extends State<BmiScreen> {
           'Измеряйте вес в сопоставимых условиях и '
               'смотрите на долгосрочные изменения.',
         ),
-
         const SizedBox(height: 10),
-
         _recommendationCard(
           context,
           Icons.medical_services_outlined,
@@ -690,6 +948,10 @@ class _BmiScreenState extends State<BmiScreen> {
       ],
     );
   }
+
+  // ============================================================
+  // ВОДНЫЙ БАЛАНС
+  // ============================================================
 
   Widget _buildWaterRecommendation(
     BuildContext context,
@@ -792,9 +1054,7 @@ class _BmiScreenState extends State<BmiScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 20),
-
           Text(
             '${_formatNumber(liters)} л',
             style: TextStyle(
@@ -803,9 +1063,7 @@ class _BmiScreenState extends State<BmiScreen> {
               fontWeight: FontWeight.w800,
             ),
           ),
-
           const SizedBox(height: 4),
-
           Text(
             '${waterMl.round()} мл жидкости в сутки',
             style: TextStyle(
@@ -813,40 +1071,30 @@ class _BmiScreenState extends State<BmiScreen> {
               fontSize: 13,
             ),
           ),
-
           const SizedBox(height: 16),
-
           Divider(color: colors.outlineVariant),
-
           const SizedBox(height: 10),
-
           const Text(
             'Как поддерживать водный баланс',
             style: TextStyle(fontWeight: FontWeight.w700),
           ),
-
           const SizedBox(height: 12),
-
           _waterTip(
             context,
             Icons.local_drink_outlined,
             'Пейте регулярно в течение дня',
           ),
-
           _waterTip(
             context,
             Icons.wb_sunny_outlined,
             'Учитывайте жару и физическую активность',
           ),
-
           _waterTip(
             context,
             Icons.restaurant_outlined,
             'Помните, что часть жидкости поступает с пищей',
           ),
-
           const SizedBox(height: 8),
-
           Text(
             'Расчёт выполнен по условному ориентиру '
             '30 мл на 1 кг веса. Это не индивидуальная '
@@ -876,11 +1124,7 @@ class _BmiScreenState extends State<BmiScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            icon,
-            size: 18,
-            color: colors.primary,
-          ),
+          Icon(icon, size: 18, color: colors.primary),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -937,6 +1181,10 @@ class _BmiScreenState extends State<BmiScreen> {
       ),
     );
   }
+
+  // ============================================================
+  // ГРАФИКИ
+  // ============================================================
 
   Widget _buildChartCard(
     BuildContext context, {
@@ -1014,6 +1262,10 @@ class _BmiScreenState extends State<BmiScreen> {
       ),
     );
   }
+
+  // ============================================================
+  // ИСТОРИЯ ИЗМЕРЕНИЙ
+  // ============================================================
 
   Widget _buildHistory(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -1110,6 +1362,165 @@ class _BmiScreenState extends State<BmiScreen> {
   }
 }
 
+// ============================================================
+// МОДЕЛЬ РЕЗУЛЬТАТА ДИАЛОГА
+// ============================================================
+
+class _BmiMeasurementInput {
+  final double weightKg;
+  final double heightCm;
+
+  const _BmiMeasurementInput({
+    required this.weightKg,
+    required this.heightCm,
+  });
+}
+
+// ============================================================
+// ДИАЛОГ ДОБАВЛЕНИЯ ИЗМЕРЕНИЯ
+// ============================================================
+
+class _AddBmiMeasurementDialog extends StatefulWidget {
+  final double? initialWeight;
+  final double? initialHeight;
+
+  const _AddBmiMeasurementDialog({
+    this.initialWeight,
+    this.initialHeight,
+  });
+
+  @override
+  State<_AddBmiMeasurementDialog> createState() =>
+      _AddBmiMeasurementDialogState();
+}
+
+class _AddBmiMeasurementDialogState
+    extends State<_AddBmiMeasurementDialog> {
+  final _formKey = GlobalKey<FormState>();
+
+  late final TextEditingController _weightController;
+  late final TextEditingController _heightController;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _weightController = TextEditingController(
+      text: widget.initialWeight?.toString() ?? '',
+    );
+
+    _heightController = TextEditingController(
+      text: widget.initialHeight?.toString() ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _weightController.dispose();
+    _heightController.dispose();
+    super.dispose();
+  }
+
+  double? _parseValue(String? value) {
+    if (value == null) return null;
+
+    return double.tryParse(
+      value.trim().replaceAll(',', '.'),
+    );
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+
+    final weight = _parseValue(_weightController.text);
+    final height = _parseValue(_heightController.text);
+
+    if (weight == null || height == null) return;
+
+    Navigator.of(context).pop(
+      _BmiMeasurementInput(
+        weightKg: weight,
+        heightCm: height,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Новое измерение'),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: _weightController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Вес',
+                suffixText: 'кг',
+              ),
+              validator: (value) {
+                final number = _parseValue(value);
+
+                if (number == null ||
+                    !number.isFinite ||
+                    number <= 0 ||
+                    number > 500) {
+                  return 'Введите корректный вес';
+                }
+
+                return null;
+              },
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _heightController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Рост',
+                suffixText: 'см',
+              ),
+              validator: (value) {
+                final number = _parseValue(value);
+
+                if (number == null ||
+                    !number.isFinite ||
+                    number < 50 ||
+                    number > 250) {
+                  return 'Введите корректный рост';
+                }
+
+                return null;
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: const Text('Сохранить'),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================
+// ОТРИСОВКА ГРАФИКА
+// ============================================================
+
 class _BmiChartPainter extends CustomPainter {
   final List<double> values;
   final Color lineColor;
@@ -1157,7 +1568,8 @@ class _BmiChartPainter extends CustomPainter {
           ? 0.5
           : (values[i] - minValue) / range;
 
-      final y = size.height - normalized * (size.height - 20) - 10;
+      final y =
+          size.height - normalized * (size.height - 20) - 10;
 
       points.add(Offset(x, y));
     }

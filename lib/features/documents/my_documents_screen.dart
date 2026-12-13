@@ -1,16 +1,19 @@
 
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/models/app_user.dart';
 import '../../shared/widgets/app_card.dart';
 import '../../shared/widgets/section_header.dart';
 import '../../shared/widgets/status_badge.dart';
 import 'medical_document_model.dart';
+import 'medical_document_service.dart';
 
 class MyDocumentsScreen extends StatefulWidget {
   const MyDocumentsScreen({super.key});
@@ -21,34 +24,86 @@ class MyDocumentsScreen extends StatefulWidget {
 
 class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
   final List<MedicalDocument> _documents = [];
+
   String _selectedCategory = 'Все';
+  bool _isLoading = true;
+  String? _errorMessage;
 
   final List<String> _categories = const [
     'Все',
     'Анализы',
-    'Справки',
+    'Заключения врачей',
     'Обследования',
-    'Рецепты',
+    'Справки',
     'Прочее',
   ];
 
+  String get _profileId => AppUserData.instance.user.profileId;
+
   List<MedicalDocument> get _filteredDocuments {
-    if (_selectedCategory == 'Все') {
-      return _documents;
-    }
+    if (_selectedCategory == 'Все') return _documents;
 
     return _documents
         .where((document) => document.category == _selectedCategory)
         .toList();
   }
 
+  @override
+  void initState() {
+    super.initState();
+    _loadDocuments();
+  }
+
+  Future<void> _loadDocuments() async {
+    if (_profileId.isEmpty) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Не удалось определить профиль пользователя.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final documents =
+          await MedicalDocumentService.instance.getDocuments(_profileId);
+
+      if (!mounted) return;
+
+      setState(() {
+        _documents
+          ..clear()
+          ..addAll(documents);
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Не удалось загрузить документы.';
+      });
+
+      _showMessage('Ошибка загрузки: $error');
+    }
+  }
+
   Future<void> _addDocument() async {
+    if (_profileId.isEmpty) {
+      _showMessage('Не удалось определить профиль пользователя.');
+      return;
+    }
+
     final result = await showModalBottomSheet<MedicalDocument>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const _AddDocumentSheet(),
+      builder: (_) => _AddDocumentSheet(profileId: _profileId),
     );
 
     if (result != null && mounted) {
@@ -56,16 +111,11 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
         _documents.insert(0, result);
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Документ добавлен'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      _showMessage('Документ успешно загружен');
     }
   }
 
-  Future<void> _deleteDocument(MedicalDocument document) async {
+  Future<bool> _deleteDocument(MedicalDocument document) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -89,39 +139,109 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
       ),
     );
 
-    if (confirmed != true || !mounted) return;
-
-    setState(() {
-      _documents.removeWhere((item) => item.id == document.id);
-    });
+    if (confirmed != true || !mounted) return false;
 
     try {
-      final file = File(document.imagePath);
-      if (await file.exists()) {
-        await file.delete();
-      }
-    } catch (_) {
-      // Ошибка удаления файла не должна блокировать интерфейс.
+      await MedicalDocumentService.instance.deleteDocument(
+        profileId: _profileId,
+        documentId: document.id,
+      );
+
+      if (!mounted) return false;
+
+      setState(() {
+        _documents.removeWhere((item) => item.id == document.id);
+      });
+
+      _showMessage('Документ удалён');
+      return true;
+    } catch (error) {
+      if (!mounted) return false;
+
+      _showMessage('Не удалось удалить документ: $error');
+      return false;
+    }
+  }
+
+  Future<void> _openDocument(MedicalDocument document) async {
+    if (_profileId.isEmpty) {
+      _showMessage('Не удалось определить профиль пользователя.');
+      return;
     }
 
+    final messenger = ScaffoldMessenger.of(context);
+
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Загружаем документ...'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+
+    try {
+      final baseUrl = MedicalDocumentService.instance
+          .baseUrlForDownload;
+
+      final url = Uri.parse(
+        '${baseUrl.replaceFirst(RegExp(r'/+$'), '')}'
+        '/api/v1/profiles/$_profileId/documents/${document.id}/download',
+      ).toString();
+
+      final response = await MedicalDocumentService.instance.dio.get<List<int>>(
+        url,
+        options: Options(responseType: ResponseType.bytes),
+      );
+
+      final bytes = response.data;
+
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception('Сервер вернул пустой файл');
+      }
+
+      final directory = await getTemporaryDirectory();
+
+      final extension = document.isPdf
+          ? '.pdf'
+          : document.mimeType == 'image/png'
+              ? '.png'
+              : document.mimeType == 'image/webp'
+                  ? '.webp'
+                  : '.jpg';
+
+      final file = File(
+        path.join(
+          directory.path,
+          'medical_document_${document.id}$extension',
+        ),
+      );
+
+      await file.writeAsBytes(bytes, flush: true);
+
+      if (!mounted) return;
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _DocumentPreviewScreen(
+            document: document,
+            filePath: file.path,
+            onDelete: () => _deleteDocument(document),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Не удалось открыть документ: $error');
+    }
+  }
+
+  void _showMessage(String message) {
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Документ удалён'),
+      SnackBar(
+        content: Text(message),
         behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  void _openDocument(MedicalDocument document) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => _DocumentPreviewScreen(
-          document: document,
-          onDelete: () => _deleteDocument(document),
-        ),
       ),
     );
   }
@@ -134,89 +254,122 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Мои документы'),
+        actions: [
+          IconButton(
+            onPressed: _isLoading ? null : _loadDocuments,
+            tooltip: 'Обновить',
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _addDocument,
         icon: const Icon(Icons.add),
         label: const Text('Добавить'),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
-        children: [
-          AppCard(
-            backgroundColor: colors.primaryContainer,
-            child: Row(
-              children: [
-                Icon(
-                  Icons.folder_copy_outlined,
-                  size: 38,
-                  color: colors.primary,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Медицинские документы',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Храните результаты анализов, справки и фотографии '
-                        'документов в одном месте.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
+      body: RefreshIndicator(
+        onRefresh: _loadDocuments,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
+          children: [
+            AppCard(
+              backgroundColor: colors.primaryContainer,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.folder_copy_outlined,
+                    size: 38,
+                    color: colors.primary,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Медицинские документы',
+                          style:
+                              Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Храните результаты анализов, справки и фотографии '
+                          'документов в одном месте.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+            const SizedBox(height: 24),
+            SectionHeader(
+              title: 'Все документы',
+              subtitle: '${_documents.length} '
+                  '${_documents.length == 1 ? 'документ' : 'документов'}',
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _categories.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final category = _categories[index];
 
-          const SizedBox(height: 24),
+                  return ChoiceChip(
+                    label: Text(category),
+                    selected: _selectedCategory == category,
+                    onSelected: (_) {
+                      setState(() {
+                        _selectedCategory = category;
+                      });
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 18),
+            if (_isLoading)
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_errorMessage != null)
+              _buildErrorState()
+            else if (documents.isEmpty)
+              _buildEmptyState(context)
+            else
+              ...documents.map(
+                (document) => _buildDocumentTile(context, document),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
-          SectionHeader(
-            title: 'Все документы',
-            subtitle: '${_documents.length} '
-                '${_documents.length == 1 ? 'документ' : 'документов'}',
-          ),
-
+  Widget _buildErrorState() {
+    return AppCard(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        children: [
+          const Icon(Icons.cloud_off_outlined, size: 42),
           const SizedBox(height: 12),
-
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _categories.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final category = _categories[index];
-                final selected = _selectedCategory == category;
-
-                return ChoiceChip(
-                  label: Text(category),
-                  selected: selected,
-                  onSelected: (_) {
-                    setState(() {
-                      _selectedCategory = category;
-                    });
-                  },
-                );
-              },
-            ),
+          Text(
+            _errorMessage!,
+            textAlign: TextAlign.center,
           ),
-
-          const SizedBox(height: 18),
-
-          if (documents.isEmpty)
-            _buildEmptyState(context)
-          else
-            ...documents.map(
-              (document) => _buildDocumentTile(context, document),
-            ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _loadDocuments,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Повторить'),
+          ),
         ],
       ),
     );
@@ -281,7 +434,6 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
     MedicalDocument document,
   ) {
     final colors = Theme.of(context).colorScheme;
-    final file = File(document.imagePath);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -292,16 +444,17 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
+              child: Container(
                 width: 68,
                 height: 78,
-                child: file.existsSync()
-                    ? Image.file(
-                        file,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => _documentPlaceholder(colors),
-                      )
-                    : _documentPlaceholder(colors),
+                color: colors.primaryContainer,
+                child: Icon(
+                  document.isPdf
+                      ? Icons.picture_as_pdf_outlined
+                      : Icons.image_outlined,
+                  size: 32,
+                  color: colors.primary,
+                ),
               ),
             ),
             const SizedBox(width: 14),
@@ -329,6 +482,15 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
                           color: colors.onSurfaceVariant,
                         ),
                   ),
+                  if (document.fileSize != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      document.formattedFileSize,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -346,24 +508,17 @@ class _MyDocumentsScreenState extends State<MyDocumentsScreen> {
     );
   }
 
-  Widget _documentPlaceholder(ColorScheme colors) {
-    return Container(
-      color: colors.primaryContainer,
-      child: Icon(
-        Icons.description_outlined,
-        color: colors.primary,
-        size: 30,
-      ),
-    );
-  }
-
   String _formatDate(DateTime date) {
     return DateFormat('dd.MM.yyyy').format(date);
   }
 }
 
 class _AddDocumentSheet extends StatefulWidget {
-  const _AddDocumentSheet();
+  final String profileId;
+
+  const _AddDocumentSheet({
+    required this.profileId,
+  });
 
   @override
   State<_AddDocumentSheet> createState() => _AddDocumentSheetState();
@@ -382,9 +537,9 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
 
   final List<String> _categories = const [
     'Анализы',
-    'Справки',
+    'Заключения врачей',
     'Обследования',
-    'Рецепты',
+    'Справки',
     'Прочее',
   ];
 
@@ -484,34 +639,17 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
     });
 
     try {
-      final appDirectory = await getApplicationDocumentsDirectory();
-      final documentsDirectory = Directory(
-        path.join(appDirectory.path, 'medical_documents'),
-      );
-
-      if (!await documentsDirectory.exists()) {
-        await documentsDirectory.create(recursive: true);
-      }
-
-      final extension = path.extension(_image!.path);
-      final id = DateTime.now().microsecondsSinceEpoch.toString();
-      final destinationPath = path.join(
-        documentsDirectory.path,
-        '$id$extension',
-      );
-
-      await File(_image!.path).copy(destinationPath);
-
-      if (!mounted) return;
-
-      final document = MedicalDocument(
-        id: id,
+      final document =
+          await MedicalDocumentService.instance.uploadDocument(
+        profileId: widget.profileId,
         title: _titleController.text.trim(),
         category: _category,
-        imagePath: destinationPath,
-        date: _date,
+        filePath: _image!.path,
+        documentDate: _date,
         notes: _notesController.text.trim(),
       );
+
+      if (!mounted) return;
 
       Navigator.pop(context, document);
     } catch (error) {
@@ -523,7 +661,7 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Не удалось сохранить документ: $error'),
+          content: Text('Не удалось загрузить документ: $error'),
         ),
       );
     }
@@ -566,9 +704,8 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
                   subtitle: 'Добавьте медицинский документ в свою коллекцию',
                 ),
                 const SizedBox(height: 20),
-
                 GestureDetector(
-                  onTap: _showImageSourcePicker,
+                  onTap: _isSaving ? null : _showImageSourcePicker,
                   child: Container(
                     width: double.infinity,
                     height: 190,
@@ -625,9 +762,7 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
                           ),
                   ),
                 ),
-
                 const SizedBox(height: 18),
-
                 TextFormField(
                   controller: _titleController,
                   textCapitalization: TextCapitalization.sentences,
@@ -643,9 +778,7 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
                     return null;
                   },
                 ),
-
                 const SizedBox(height: 14),
-
                 DropdownButtonFormField<String>(
                   initialValue: _category,
                   decoration: const InputDecoration(
@@ -658,19 +791,19 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
                       child: Text(category),
                     );
                   }).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() {
-                        _category = value;
-                      });
-                    }
-                  },
+                  onChanged: _isSaving
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            setState(() {
+                              _category = value;
+                            });
+                          }
+                        },
                 ),
-
                 const SizedBox(height: 14),
-
                 InkWell(
-                  onTap: _selectDate,
+                  onTap: _isSaving ? null : _selectDate,
                   borderRadius: BorderRadius.circular(12),
                   child: InputDecorator(
                     decoration: const InputDecoration(
@@ -683,9 +816,7 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 14),
-
                 TextFormField(
                   controller: _notesController,
                   maxLines: 3,
@@ -697,9 +828,7 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
                     alignLabelWithHint: true,
                   ),
                 ),
-
                 const SizedBox(height: 22),
-
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -712,9 +841,9 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
                               strokeWidth: 2,
                             ),
                           )
-                        : const Icon(Icons.save_outlined),
+                        : const Icon(Icons.cloud_upload_outlined),
                     label: Text(
-                      _isSaving ? 'Сохранение...' : 'Сохранить документ',
+                      _isSaving ? 'Загрузка...' : 'Загрузить документ',
                     ),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(50),
@@ -732,17 +861,19 @@ class _AddDocumentSheetState extends State<_AddDocumentSheet> {
 
 class _DocumentPreviewScreen extends StatelessWidget {
   final MedicalDocument document;
-  final Future<void> Function() onDelete;
+  final String filePath;
+  final Future<bool> Function() onDelete;
 
   const _DocumentPreviewScreen({
     required this.document,
+    required this.filePath,
     required this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final file = File(document.imagePath);
+    final file = File(filePath);
 
     return Scaffold(
       appBar: AppBar(
@@ -750,8 +881,9 @@ class _DocumentPreviewScreen extends StatelessWidget {
         actions: [
           IconButton(
             onPressed: () async {
-              await onDelete();
-              if (context.mounted) {
+              final deleted = await onDelete();
+
+              if (deleted && context.mounted) {
                 Navigator.pop(context);
               }
             },
@@ -800,16 +932,18 @@ class _DocumentPreviewScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _detailRow(
-                  context,
-                  'Категория',
-                  document.category,
-                ),
+                _detailRow(context, 'Категория', document.category),
                 const Divider(height: 22),
                 _detailRow(
                   context,
                   'Дата документа',
                   DateFormat('dd.MM.yyyy').format(document.date),
+                ),
+                const Divider(height: 22),
+                _detailRow(
+                  context,
+                  'Размер файла',
+                  document.formattedFileSize,
                 ),
                 const Divider(height: 22),
                 _detailRow(

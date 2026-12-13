@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'auth_screen.dart';
 import '../../core/models/app_user.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -46,8 +47,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
-  void _finish() {
+  Future<void> _finish() async {
+  final preferences = await SharedPreferences.getInstance();
+
+  await preferences.setBool('onboarding_completed', true);
+
   AppUserData.instance.onboardingCompleted = true;
+
+  if (!mounted) return;
 
   Navigator.pushReplacement(
     context,

@@ -1,9 +1,11 @@
 
 import 'package:flutter/material.dart';
 
+import '../../core/models/app_user.dart';
 import '../../shared/widgets/app_card.dart';
 import '../../shared/widgets/section_header.dart';
 import 'vaccination_model.dart';
+import 'vaccination_service.dart';
 
 class AddVaccinationScreen extends StatefulWidget {
   const AddVaccinationScreen({super.key});
@@ -22,6 +24,8 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
 
   DateTime selectedDate = DateTime.now();
   String selectedStatus = 'Запланирована';
+
+  bool _isSaving = false;
 
   final statuses = [
     'Запланирована',
@@ -44,7 +48,21 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
         '${selectedDate.year}';
   }
 
+  String get apiStatus {
+    switch (selectedStatus) {
+      case 'Выполнена':
+        return 'completed';
+      case 'Просрочена':
+        return 'overdue';
+      case 'Запланирована':
+      default:
+        return 'planned';
+    }
+  }
+
   Future<void> _selectDate() async {
+    if (_isSaving) return;
+
     final picked = await showDatePicker(
       context: context,
       initialDate: selectedDate,
@@ -57,20 +75,65 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
     setState(() => selectedDate = picked);
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_isSaving) return;
+
     if (!_formKey.currentState!.validate()) return;
 
+    final profileId = AppUserData.instance.user.profileId;
+
+    if (profileId.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Не удалось определить профиль пользователя. '
+            'Попробуйте войти в аккаунт повторно.',
+          ),
+        ),
+      );
+      return;
+    }
+
     final vaccination = Vaccination(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      id: '',
+      profileId: profileId,
       name: _nameController.text.trim(),
       disease: _diseaseController.text.trim(),
       date: selectedDate,
-      status: selectedStatus,
+      status: apiStatus,
       dose: _doseController.text.trim(),
       notes: _notesController.text.trim(),
     );
 
-    Navigator.pop(context, vaccination);
+    setState(() => _isSaving = true);
+
+    try {
+      final createdVaccination =
+          await VaccinationService.instance.createVaccination(
+        vaccination,
+      );
+
+      if (!mounted) return;
+
+      setState(() => _isSaving = false);
+
+      Navigator.pop(context, createdVaccination);
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() => _isSaving = false);
+
+      final message = error
+          .toString()
+          .replaceFirst('Exception: ', '');
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось сохранить прививку: $message'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   @override
@@ -78,7 +141,9 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
     final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Новая прививка')),
+      appBar: AppBar(
+        title: const Text('Новая прививка'),
+      ),
       body: SafeArea(
         child: Form(
           key: _formKey,
@@ -95,6 +160,7 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
                   children: [
                     TextFormField(
                       controller: _nameController,
+                      enabled: !_isSaving,
                       decoration: const InputDecoration(
                         labelText: 'Название прививки',
                         hintText: 'Например, вакцинация от гриппа',
@@ -110,10 +176,13 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _diseaseController,
+                      enabled: !_isSaving,
                       decoration: const InputDecoration(
                         labelText: 'Заболевание',
                         hintText: 'От какого заболевания',
-                        prefixIcon: Icon(Icons.medical_information_outlined),
+                        prefixIcon: Icon(
+                          Icons.medical_information_outlined,
+                        ),
                       ),
                       validator: (value) {
                         if (value == null || value.trim().isEmpty) {
@@ -125,17 +194,22 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _doseController,
+                      enabled: !_isSaving,
                       decoration: const InputDecoration(
                         labelText: 'Доза или этап',
                         hintText: 'Например, первая доза',
-                        prefixIcon: Icon(Icons.format_list_numbered),
+                        prefixIcon: Icon(
+                          Icons.format_list_numbered,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 22),
-              const SectionHeader(title: 'Дата и статус'),
+              const SectionHeader(
+                title: 'Дата и статус',
+              ),
               const SizedBox(height: 12),
               AppCard(
                 child: Column(
@@ -164,11 +238,15 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
                           child: Text(status),
                         );
                       }).toList(),
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() => selectedStatus = value);
-                        }
-                      },
+                      onChanged: _isSaving
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                setState(
+                                  () => selectedStatus = value,
+                                );
+                              }
+                            },
                     ),
                   ],
                 ),
@@ -181,6 +259,7 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
               AppCard(
                 child: TextFormField(
                   controller: _notesController,
+                  enabled: !_isSaving,
                   maxLines: 4,
                   decoration: const InputDecoration(
                     hintText: 'Производитель, медицинская организация, '
@@ -191,9 +270,21 @@ class _AddVaccinationScreenState extends State<AddVaccinationScreen> {
               ),
               const SizedBox(height: 24),
               FilledButton.icon(
-                onPressed: _save,
-                icon: const Icon(Icons.check),
-                label: const Text('Сохранить прививку'),
+                onPressed: _isSaving ? null : _save,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(Icons.check),
+                label: Text(
+                  _isSaving
+                      ? 'Сохранение...'
+                      : 'Сохранить прививку',
+                ),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(52),
                 ),

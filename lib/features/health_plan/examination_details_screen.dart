@@ -5,6 +5,8 @@ import '../../shared/widgets/app_card.dart';
 import '../../shared/widgets/section_header.dart';
 import '../../shared/widgets/status_badge.dart';
 import 'all_examinations_screen.dart';
+import 'add_examination_screen.dart';
+import 'examination_service.dart';
 
 class ExaminationDetailsScreen extends StatefulWidget {
   final Examination examination;
@@ -22,6 +24,7 @@ class ExaminationDetailsScreen extends StatefulWidget {
 class _ExaminationDetailsScreenState
     extends State<ExaminationDetailsScreen> {
   bool _isAddedToPlan = false;
+  bool _isSaving = false;
 
   Color _categoryColor(String category) {
     switch (category) {
@@ -176,11 +179,33 @@ class _ExaminationDetailsScreenState
         'факторам риска и индивидуальным рекомендациям врача.';
   }
 
-  void _addToPlan() {
-    if (_isAddedToPlan) return;
+  Future<void> _addToPlan() async {
+  if (_isAddedToPlan || _isSaving) return;
+
+  final result = await Navigator.push<AddExaminationResult>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => AddExaminationScreen(
+        initialTitle: widget.examination.title,
+        initialCategory: widget.examination.category,
+      ),
+    ),
+  );
+
+  if (!mounted || result == null) return;
+
+  setState(() {
+    _isSaving = true;
+  });
+
+  try {
+    await ExaminationService.instance.createExamination(result);
+
+    if (!mounted) return;
 
     setState(() {
       _isAddedToPlan = true;
+      _isSaving = false;
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -189,7 +214,24 @@ class _ExaminationDetailsScreenState
         behavior: SnackBarBehavior.floating,
       ),
     );
+  } catch (error) {
+    if (!mounted) return;
+
+    setState(() {
+      _isSaving = false;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Не удалось добавить обследование: '
+          '${error.toString().replaceFirst('Exception: ', '')}',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
+}
 
   @override
   Widget build(BuildContext context) {
@@ -270,17 +312,30 @@ class _ExaminationDetailsScreenState
         child: SizedBox(
           height: 54,
           child: FilledButton.icon(
-            onPressed: _isAddedToPlan ? null : _addToPlan,
-            icon: Icon(
-              _isAddedToPlan
-                  ? Icons.check_circle_outline
-                  : Icons.add,
-            ),
-            label: Text(
-              _isAddedToPlan
-                  ? 'Добавлено в план'
-                  : 'Добавить в мой план',
-            ),
+            onPressed: (_isAddedToPlan || _isSaving)
+    ? null
+    : _addToPlan,
+icon: _isSaving
+    ? const SizedBox(
+        width: 18,
+        height: 18,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+        ),
+      )
+    : Icon(
+        _isAddedToPlan
+            ? Icons.check_circle_outline
+            : Icons.add,
+      ),
+label: Text(
+  _isSaving
+      ? 'Сохранение...'
+      : _isAddedToPlan
+          ? 'Добавлено в план'
+          : 'Добавить в мой план',
+),
+            
             style: FilledButton.styleFrom(
               backgroundColor: colors.primary,
               foregroundColor: colors.onPrimary,

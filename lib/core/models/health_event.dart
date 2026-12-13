@@ -64,68 +64,25 @@ class HealthEventStore extends ChangeNotifier {
 
   static final HealthEventStore instance = HealthEventStore._();
 
-  final List<HealthEvent> _events = [
-    HealthEvent(
-      id: 'demo_1',
-      title: 'Общий анализ крови',
-      category: 'Анализы',
-      date: DateTime(2026, 12, 12),
-      subtitle: 'Плановое обследование',
-      status: EventStatus.upcoming,
-      icon: Icons.water_drop_outlined,
-    ),
-    HealthEvent(
-      id: 'demo_2',
-      title: 'Приём терапевта',
-      category: 'Врачи',
-      date: DateTime(2026, 12, 15),
-      subtitle: 'Профилактический осмотр',
-      status: EventStatus.upcoming,
-      icon: Icons.medical_services_outlined,
-    ),
-    HealthEvent(
-      id: 'demo_3',
-      title: 'Стоматолог',
-      category: 'Врачи',
-      date: DateTime(2026, 11, 20),
-      subtitle: 'Плановый осмотр',
-      status: EventStatus.completed,
-      icon: Icons.health_and_safety_outlined,
-    ),
-    HealthEvent(
-      id: 'demo_4',
-      title: 'Витамин D',
-      category: 'Анализы',
-      date: DateTime(2026, 11, 25),
-      subtitle: 'Контроль уровня витамина',
-      status: EventStatus.overdue,
-      icon: Icons.science_outlined,
-    ),
-    HealthEvent(
-      id: 'demo_5',
-      title: 'Общий анализ мочи',
-      category: 'Анализы',
-      date: DateTime(2026, 12, 18),
-      subtitle: 'Плановое обследование',
-      status: EventStatus.upcoming,
-      icon: Icons.biotech_outlined,
-    ),
-  ];
+  final List<HealthEvent> _events = [];
 
   List<HealthEvent> get events => List.unmodifiable(_events);
 
+  /// События в хронологическом порядке.
   List<HealthEvent> getSortedEvents() {
     final result = [..._events];
     result.sort((a, b) => a.date.compareTo(b.date));
     return result;
   }
 
+  /// События за выбранный день.
   List<HealthEvent> eventsForDate(DateTime date) {
     return getSortedEvents().where((event) {
       return _sameDay(event.date, date);
     }).toList();
   }
 
+  /// События за выбранный месяц.
   List<HealthEvent> eventsForMonth(DateTime month) {
     return getSortedEvents().where((event) {
       return event.date.year == month.year &&
@@ -133,16 +90,37 @@ class HealthEventStore extends ChangeNotifier {
     }).toList();
   }
 
-  void addEvent(HealthEvent event) {
-    _events.add(event);
+  /// Полная замена списка данными с сервера.
+  void replaceEvents(List<HealthEvent> events) {
+    _events
+      ..clear()
+      ..addAll(events);
+
     notifyListeners();
   }
 
+  /// Добавление нового события.
+  void addEvent(HealthEvent event) {
+    final index = _events.indexWhere(
+      (item) => item.id == event.id,
+    );
+
+    if (index == -1) {
+      _events.add(event);
+    } else {
+      _events[index] = event;
+    }
+
+    notifyListeners();
+  }
+
+  /// Удаление события.
   void removeEvent(HealthEvent event) {
     _events.removeWhere((item) => item.id == event.id);
     notifyListeners();
   }
 
+  /// Обновление события.
   void updateEvent(HealthEvent updatedEvent) {
     final index = _events.indexWhere(
       (event) => event.id == updatedEvent.id,

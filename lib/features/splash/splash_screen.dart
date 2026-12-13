@@ -1,7 +1,13 @@
 
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/auth/auth_flow.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/storage/token_storage.dart';
+import '../auth/auth_screen.dart';
 import '../auth/onboarding_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -13,8 +19,9 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+  static const String _onboardingKey = 'onboarding_completed';
 
+  late final AnimationController _controller;
   late final Animation<double> _scaleAnimation;
   late final Animation<double> _fadeAnimation;
 
@@ -43,18 +50,41 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     _controller.forward();
-
-    _openOnboarding();
+    unawaited(_openNextScreen());
   }
 
-  Future<void> _openOnboarding() async {
-    await Future.delayed(const Duration(milliseconds: 2400));
+  Future<void> _openNextScreen() async {
+    await Future.delayed(const Duration(milliseconds: 1800));
+
+    if (!mounted) return;
+
+    Widget destination;
+
+    try {
+      final hasToken = await TokenStorage.instance.hasToken();
+
+      if (hasToken) {
+        // Восстанавливаем серверную сессию.
+        destination = await AuthFlow.resolveDestination();
+      } else {
+        final preferences = await SharedPreferences.getInstance();
+        final onboardingCompleted =
+            preferences.getBool(_onboardingKey) ?? false;
+
+        destination = onboardingCompleted
+            ? const AuthScreen()
+            : const OnboardingScreen();
+      }
+    } catch (error) {
+      // При временной недоступности сервера не удаляем JWT.
+      destination = const AuthScreen();
+    }
 
     if (!mounted) return;
 
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => const OnboardingScreen(),
+        builder: (_) => destination,
       ),
     );
   }
@@ -115,9 +145,7 @@ class _SplashScreenState extends State<SplashScreen>
                   color: Colors.white,
                 ),
               ),
-
               const SizedBox(height: 25),
-
               Text(
                 'Чек-ап здоровья',
                 style: TextStyle(
@@ -127,9 +155,7 @@ class _SplashScreenState extends State<SplashScreen>
                   letterSpacing: -0.8,
                 ),
               ),
-
               const SizedBox(height: 8),
-
               Text(
                 'Здоровье под контролем',
                 style: TextStyle(
@@ -137,9 +163,7 @@ class _SplashScreenState extends State<SplashScreen>
                   fontSize: 14,
                 ),
               ),
-
               const SizedBox(height: 55),
-
               SizedBox(
                 width: 30,
                 height: 30,

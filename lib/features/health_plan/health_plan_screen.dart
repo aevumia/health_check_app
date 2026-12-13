@@ -7,8 +7,11 @@ import '../../shared/widgets/section_header.dart';
 import '../../shared/widgets/status_badge.dart';
 import 'all_examinations_screen.dart';
 import 'add_examination_screen.dart';
+import 'examination_service.dart';
 import '../reminders/reminders_calendar_screen.dart';
 import '../vaccinations/vaccination_calendar_screen.dart';
+import '../age_recommendations/age_recommendations_screen.dart';
+import '../age_recommendations/age_recommendation_model.dart';
 
 class HealthPlanScreen extends StatefulWidget {
   const HealthPlanScreen({super.key});
@@ -21,6 +24,113 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
   final HealthEventStore _store = HealthEventStore.instance;
 
   String selectedFilter = 'Все';
+
+  bool isLoading = true;
+  String? loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadExaminations();
+  }
+
+  // ============================================================
+  // ЗАГРУЗКА ОБСЛЕДОВАНИЙ С BACKEND
+  // ============================================================
+
+  Future<void> _loadExaminations({
+    bool showLoading = true,
+  }) async {
+    if (showLoading && mounted) {
+      setState(() {
+        isLoading = true;
+        loadError = null;
+      });
+    }
+
+    try {
+      final data =
+          await ExaminationService.instance.getExaminations();
+
+      final events = data.map(_eventFromJson).toList();
+
+      if (!mounted) return;
+
+      _store.replaceEvents(events);
+
+      setState(() {
+        isLoading = false;
+        loadError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        isLoading = false;
+        loadError = error.toString().replaceFirst(
+              'Exception: ',
+              '',
+            );
+      });
+    }
+  }
+
+  HealthEvent _eventFromJson(Map<String, dynamic> json) {
+    final title = json['title']?.toString() ?? 'Обследование';
+    final category = json['category']?.toString() ?? 'Другое';
+
+    final dateValue = json['scheduled_date']?.toString();
+
+    final date = dateValue != null
+        ? DateUtils.dateOnly(DateTime.parse(dateValue))
+        : DateUtils.dateOnly(DateTime.now());
+
+    final doctor = json['doctor']?.toString() ?? '';
+    final clinic = json['clinic']?.toString() ?? '';
+    final notes = json['notes']?.toString() ?? '';
+
+    final subtitleParts = <String>[];
+
+    if (doctor.trim().isNotEmpty) {
+      subtitleParts.add(doctor.trim());
+    }
+
+    if (clinic.trim().isNotEmpty) {
+      subtitleParts.add(clinic.trim());
+    }
+
+    return HealthEvent(
+      id: json['id'].toString(),
+      title: title,
+      category: category,
+      date: date,
+      subtitle: subtitleParts.isEmpty
+          ? category
+          : subtitleParts.join(' • '),
+      status: _convertBackendStatus(
+        json['status']?.toString() ?? 'planned',
+      ),
+      icon: _getCategoryIcon(category),
+      doctor: doctor,
+      clinic: clinic,
+      notes: notes,
+    );
+  }
+
+  EventStatus _convertBackendStatus(String status) {
+    switch (status) {
+      case 'completed':
+        return EventStatus.completed;
+      case 'overdue':
+        return EventStatus.overdue;
+      default:
+        return EventStatus.upcoming;
+    }
+  }
+
+  // ============================================================
+  // ФИЛЬТРАЦИЯ И СТАТИСТИКА
+  // ============================================================
 
   List<HealthEvent> get filteredEvents {
     final events = _store.getSortedEvents();
@@ -55,24 +165,28 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
       .where((event) => event.status == EventStatus.completed)
       .length;
 
-  String _formatDate(DateTime date) {
-  const months = [
-    'января',
-    'февраля',
-    'марта',
-    'апреля',
-    'мая',
-    'июня',
-    'июля',
-    'августа',
-    'сентября',
-    'октября',
-    'ноября',
-    'декабря',
-  ];
+  // ============================================================
+  // ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ
+  // ============================================================
 
-  return '${date.day} ${months[date.month - 1]} ${date.year}';
-}
+  String _formatDate(DateTime date) {
+    const months = [
+      'января',
+      'февраля',
+      'марта',
+      'апреля',
+      'мая',
+      'июня',
+      'июля',
+      'августа',
+      'сентября',
+      'октября',
+      'ноября',
+      'декабря',
+    ];
+
+    return '${date.day} ${months[date.month - 1]} ${date.year}';
+  }
 
   String _buildSubtitle(AddExaminationResult result) {
     final parts = <String>[];
@@ -114,19 +228,39 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
     }
   }
 
-  Future<void> _openAddExamination() async {
-    final result = await Navigator.push<AddExaminationResult>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const AddExaminationScreen(),
-      ),
-    );
+  String _mapRecommendationCategory(String category) {
+    final normalized = category.toLowerCase();
 
-    if (!mounted || result == null) return;
+    if (normalized.contains('анализ') ||
+        normalized.contains('лаборатор')) {
+      return 'Анализы';
+    }
 
+    if (normalized.contains('узи') ||
+        normalized.contains('инструмент') ||
+        normalized.contains('диагностик') ||
+        normalized.contains('эндоскоп')) {
+      return 'Инструментальная диагностика';
+    }
+
+    if (normalized.contains('врач')) {
+      return 'Врачи';
+    }
+
+    return 'Профилактические осмотры';
+  }
+
+  // ============================================================
+  // СОХРАНЕНИЕ ОБСЛЕДОВАНИЙ
+  // ============================================================
+
+  void _addEventToStore(
+    AddExaminationResult result,
+    String backendId,
+  ) {
     _store.addEvent(
       HealthEvent(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        id: backendId,
         title: result.title,
         category: result.category,
         date: DateUtils.dateOnly(result.date),
@@ -142,13 +276,93 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
     setState(() {
       selectedFilter = 'Все';
     });
+  }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('«${result.title}» добавлено в план'),
-        behavior: SnackBarBehavior.floating,
+  Future<void> _saveExamination(
+    AddExaminationResult result,
+  ) async {
+    try {
+      final savedExamination =
+          await ExaminationService.instance.createExamination(result);
+
+      if (!mounted) return;
+
+      final backendId = savedExamination['id']?.toString();
+
+      if (backendId == null || backendId.isEmpty) {
+        throw Exception(
+          'Сервер не вернул ID сохранённого обследования.',
+        );
+      }
+
+      _addEventToStore(result, backendId);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('«${result.title}» сохранено в плане'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      final message = error.toString().replaceFirst(
+            'Exception: ',
+            '',
+          );
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+    }
+  }
+
+  // ============================================================
+  // НАВИГАЦИЯ
+  // ============================================================
+
+  Future<void> _openAddExamination() async {
+    final result = await Navigator.push<AddExaminationResult>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const AddExaminationScreen(),
       ),
     );
+
+    if (!mounted || result == null) return;
+
+    await _saveExamination(result);
+  }
+
+  Future<void> _openAgeRecommendations() async {
+    final selected = await Navigator.push<AgeRecommendation>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const AgeRecommendationsScreen(),
+      ),
+    );
+
+    if (!mounted || selected == null) return;
+
+    final result = await Navigator.push<AddExaminationResult>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddExaminationScreen(
+          initialTitle: selected.title,
+          initialCategory: _mapRecommendationCategory(
+            selected.category,
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || result == null) return;
+
+    await _saveExamination(result);
   }
 
   void _openRemindersCalendar() {
@@ -178,6 +392,37 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
     );
   }
 
+  // ============================================================
+  // РЕДАКТИРОВАНИЕ ОБСЛЕДОВАНИЯ
+  // ============================================================
+
+  Future<void> _editEvent(HealthEvent event) async {
+    final updated = await showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) {
+        return _ExaminationEditDialog(event: event);
+      },
+    );
+
+    if (!mounted || updated == null) return;
+
+    final updatedEvent = _eventFromJson(updated);
+
+    _store.updateEvent(updatedEvent);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Обследование обновлено'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  // ============================================================
+  // УДАЛЕНИЕ ОБСЛЕДОВАНИЯ
+  // ============================================================
+
   Future<void> _deleteEvent(HealthEvent event) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -203,15 +448,37 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
 
     if (!mounted || confirmed != true) return;
 
-    _store.removeEvent(event);
+    try {
+      await ExaminationService.instance.deleteExamination(event.id);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Обследование удалено из плана'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+      if (!mounted) return;
+
+      _store.removeEvent(event);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Обследование удалено'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.toString().replaceFirst('Exception: ', ''),
+          ),
+          backgroundColor: Theme.of(context).colorScheme.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
+
+  // ============================================================
+  // ОСНОВНОЙ ИНТЕРФЕЙС
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {
@@ -219,95 +486,173 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
       animation: _store,
       builder: (context, child) {
         return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SectionHeader(
-                  title: 'План здоровья',
-                  subtitle:
-                      'Все важные обследования и забота о себе в одном месте',
-                ),
-
-                const SizedBox(height: 24),
-
-                _buildOverviewCard(context),
-
-                const SizedBox(height: 28),
-
-                SectionHeader(
-                  title: 'Мой календарь',
-                  subtitle: 'Запланированные и выполненные события',
-                  trailing: IconButton(
-                    onPressed: _openRemindersCalendar,
-                    icon: const Icon(Icons.calendar_month_outlined),
-                    tooltip: 'Открыть календарь здоровья',
+          child: RefreshIndicator(
+            onRefresh: () => _loadExaminations(),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SectionHeader(
+                    title: 'План здоровья',
+                    subtitle:
+                        'Все важные обследования и забота о себе в одном месте',
                   ),
-                ),
 
-                const SizedBox(height: 16),
+                  const SizedBox(height: 24),
 
-                _buildFilters(context),
+                  _buildOverviewCard(context),
 
-                const SizedBox(height: 18),
+                  const SizedBox(height: 28),
 
-                if (filteredEvents.isEmpty)
-                  _buildEmptyState(context)
-                else
-                  ...filteredEvents.map(
-                    (event) => Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _buildEventCard(context, event),
+                  SectionHeader(
+                    title: 'Мой календарь',
+                    subtitle: 'Запланированные и выполненные события',
+                    trailing: IconButton(
+                      onPressed: _openRemindersCalendar,
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      tooltip: 'Открыть календарь здоровья',
                     ),
                   ),
 
-                const SizedBox(height: 12),
+                  const SizedBox(height: 16),
 
-                SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: FilledButton.icon(
-                    onPressed: _openAddExamination,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Добавить обследование'),
+                  _buildFilters(context),
+
+                  const SizedBox(height: 18),
+
+                  _buildEventsSection(context),
+
+                  const SizedBox(height: 12),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: FilledButton.icon(
+                      onPressed: _openAgeRecommendations,
+                      icon: const Icon(Icons.health_and_safety_outlined),
+                      label: const Text('Обследования по возрасту'),
+                    ),
                   ),
-                ),
 
-                const SizedBox(height: 12),
+                  const SizedBox(height: 12),
 
-                SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: OutlinedButton.icon(
-                    onPressed: _openAllExaminations,
-                    icon: const Icon(Icons.grid_view_rounded),
-                    label: const Text('Все обследования'),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: FilledButton.icon(
+                      onPressed: _openAddExamination,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Добавить обследование'),
+                    ),
                   ),
-                ),
 
-                const SizedBox(height: 12),
+                  const SizedBox(height: 12),
 
-                SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: OutlinedButton.icon(
-                    onPressed: _openVaccinationCalendar,
-                    icon: const Icon(Icons.vaccines_outlined),
-                    label: const Text('Календарь прививок'),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: OutlinedButton.icon(
+                      onPressed: _openAllExaminations,
+                      icon: const Icon(Icons.grid_view_rounded),
+                      label: const Text('Все обследования'),
+                    ),
                   ),
-                ),
 
-                const SizedBox(height: 28),
+                  const SizedBox(height: 12),
 
-                _buildRecommendation(context),
-              ],
+                  SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: OutlinedButton.icon(
+                      onPressed: _openVaccinationCalendar,
+                      icon: const Icon(Icons.vaccines_outlined),
+                      label: const Text('Календарь прививок'),
+                    ),
+                  ),
+
+                  const SizedBox(height: 28),
+
+                  _buildRecommendation(context),
+                ],
+              ),
             ),
           ),
         );
       },
     );
   }
+
+  // ============================================================
+  // СОСТОЯНИЯ ЗАГРУЗКИ И СПИСОК СОБЫТИЙ
+  // ============================================================
+
+  Widget _buildEventsSection(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    if (isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 40),
+        child: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    if (loadError != null) {
+      return AppCard(
+        padding: const EdgeInsets.all(24),
+        borderRadius: 18,
+        child: Column(
+          children: [
+            Icon(
+              Icons.cloud_off_outlined,
+              size: 42,
+              color: colors.error,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Не удалось загрузить обследования',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              loadError!,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: () => _loadExaminations(),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Повторить'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (filteredEvents.isEmpty) {
+      return _buildEmptyState(context);
+    }
+
+    return Column(
+      children: filteredEvents.map(
+        (event) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _buildEventCard(context, event),
+        ),
+      ).toList(),
+    );
+  }
+
+  // ============================================================
+  // КАРТОЧКА ОБЗОРА
+  // ============================================================
 
   Widget _buildOverviewCard(BuildContext context) {
     final theme = Theme.of(context);
@@ -408,6 +753,10 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
     );
   }
 
+  // ============================================================
+  // ФИЛЬТРЫ
+  // ============================================================
+
   Widget _buildFilters(BuildContext context) {
     const filters = [
       'Все',
@@ -436,6 +785,10 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
       ),
     );
   }
+
+  // ============================================================
+  // КАРТОЧКА ОБСЛЕДОВАНИЯ
+  // ============================================================
 
   Widget _buildEventCard(
     BuildContext context,
@@ -510,11 +863,24 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
 
               PopupMenuButton<String>(
                 onSelected: (value) {
-                  if (value == 'delete') {
+                  if (value == 'edit') {
+                    _editEvent(event);
+                  } else if (value == 'delete') {
                     _deleteEvent(event);
                   }
                 },
                 itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit_outlined),
+                        SizedBox(width: 8),
+                        Text('Редактировать'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuDivider(),
                   PopupMenuItem(
                     value: 'delete',
                     child: Row(
@@ -580,6 +946,10 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
     );
   }
 
+  // ============================================================
+  // ПУСТОЕ СОСТОЯНИЕ
+  // ============================================================
+
   Widget _buildEmptyState(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
@@ -612,6 +982,10 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
       ),
     );
   }
+
+  // ============================================================
+  // РЕКОМЕНДАЦИЯ
+  // ============================================================
 
   Widget _buildRecommendation(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -654,6 +1028,357 @@ class _HealthPlanScreenState extends State<HealthPlanScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ============================================================
+// ДИАЛОГ РЕДАКТИРОВАНИЯ ОБСЛЕДОВАНИЯ
+// ============================================================
+
+class _ExaminationEditDialog extends StatefulWidget {
+  final HealthEvent event;
+
+  const _ExaminationEditDialog({
+    required this.event,
+  });
+
+  @override
+  State<_ExaminationEditDialog> createState() =>
+      _ExaminationEditDialogState();
+}
+
+class _ExaminationEditDialogState
+    extends State<_ExaminationEditDialog> {
+  late final TextEditingController _titleController;
+  late final TextEditingController _doctorController;
+  late final TextEditingController _clinicController;
+  late final TextEditingController _notesController;
+
+  final _formKey = GlobalKey<FormState>();
+
+  late DateTime _selectedDate;
+  late String _selectedCategory;
+  late String _selectedStatus;
+
+  bool _isSaving = false;
+
+  static const List<String> _categories = [
+    'Анализы',
+    'Врачи',
+    'Инструментальная диагностика',
+    'Профилактические осмотры',
+  ];
+
+  static const List<String> _statuses = [
+    'Предстоит',
+    'Просрочено',
+    'Выполнено',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+
+    final event = widget.event;
+
+    _titleController = TextEditingController(
+      text: event.title,
+    );
+
+    _doctorController = TextEditingController(
+      text: event.doctor,
+    );
+
+    _clinicController = TextEditingController(
+      text: event.clinic,
+    );
+
+    _notesController = TextEditingController(
+      text: event.notes,
+    );
+
+    _selectedDate = event.date;
+    _selectedCategory = event.category;
+
+    _selectedStatus = switch (event.status) {
+      EventStatus.upcoming => 'Предстоит',
+      EventStatus.overdue => 'Просрочено',
+      EventStatus.completed => 'Выполнено',
+    };
+  }
+
+  String _formatDate(DateTime date) {
+    return '${date.day.toString().padLeft(2, '0')}.'
+        '${date.month.toString().padLeft(2, '0')}.'
+        '${date.year}';
+  }
+
+  // ============================================================
+  // ВЫБОР ДАТЫ
+  // ============================================================
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2100),
+      helpText: 'Дата обследования',
+      cancelText: 'Отмена',
+      confirmText: 'Выбрать',
+    );
+
+    if (!mounted || picked == null) return;
+
+    setState(() {
+      _selectedDate = DateUtils.dateOnly(picked);
+    });
+  }
+
+  // ============================================================
+  // СОХРАНЕНИЕ
+  // ============================================================
+
+  Future<void> _save() async {
+    if (_isSaving) return;
+
+    if (!_formKey.currentState!.validate()) return;
+
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _isSaving = true;
+    });
+
+    try {
+      final result =
+          await ExaminationService.instance.updateExamination(
+        examinationId: widget.event.id,
+        title: _titleController.text.trim(),
+        category: _selectedCategory,
+        date: _selectedDate,
+        status: _selectedStatus,
+        doctor: _doctorController.text.trim(),
+        clinic: _clinicController.text.trim(),
+        notes: _notesController.text.trim(),
+      );
+
+      if (!mounted) return;
+
+      Navigator.of(context).pop(result);
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _isSaving = false;
+      });
+
+      final message = error.toString().replaceFirst(
+            'Exception: ',
+            '',
+          );
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: Theme.of(context).colorScheme.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  // ============================================================
+  // ОСВОБОЖДЕНИЕ КОНТРОЛЛЕРОВ
+  // ============================================================
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _doctorController.dispose();
+    _clinicController.dispose();
+    _notesController.dispose();
+
+    super.dispose();
+  }
+
+  // ============================================================
+  // ИНТЕРФЕЙС ДИАЛОГА
+  // ============================================================
+
+  @override
+  Widget build(BuildContext context) {
+    final availableCategories = {
+      ..._categories,
+      widget.event.category,
+    }.toList();
+
+    return AlertDialog(
+      title: const Text('Редактировать обследование'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextFormField(
+                  controller: _titleController,
+                  enabled: !_isSaving,
+                  decoration: const InputDecoration(
+                    labelText: 'Название',
+                    prefixIcon: Icon(Icons.edit_outlined),
+                  ),
+                  validator: (value) {
+                    if (value == null ||
+                        value.trim().length < 2) {
+                      return 'Введите название (минимум 2 символа)';
+                    }
+
+                    return null;
+                  },
+                ),
+
+                const SizedBox(height: 16),
+
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedCategory,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Категория',
+                    prefixIcon: Icon(Icons.category_outlined),
+                  ),
+                  items: availableCategories.map((category) {
+                    return DropdownMenuItem(
+                      value: category,
+                      child: Text(
+                        category,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: _isSaving
+                      ? null
+                      : (value) {
+                          if (value == null) return;
+
+                          setState(() {
+                            _selectedCategory = value;
+                          });
+                        },
+                ),
+
+                const SizedBox(height: 16),
+
+                InkWell(
+                  onTap: _isSaving ? null : _pickDate,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'Дата обследования',
+                      prefixIcon: Icon(
+                        Icons.calendar_today_outlined,
+                      ),
+                    ),
+                    child: Text(_formatDate(_selectedDate)),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                DropdownButtonFormField<String>(
+                  initialValue: _selectedStatus,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Статус',
+                    prefixIcon: Icon(Icons.flag_outlined),
+                  ),
+                  items: _statuses.map((status) {
+                    return DropdownMenuItem(
+                      value: status,
+                      child: Text(status),
+                    );
+                  }).toList(),
+                  onChanged: _isSaving
+                      ? null
+                      : (value) {
+                          if (value == null) return;
+
+                          setState(() {
+                            _selectedStatus = value;
+                          });
+                        },
+                ),
+
+                const SizedBox(height: 16),
+
+                TextFormField(
+                  controller: _doctorController,
+                  enabled: !_isSaving,
+                  decoration: const InputDecoration(
+                    labelText: 'Врач',
+                    prefixIcon: Icon(
+                      Icons.medical_services_outlined,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                TextFormField(
+                  controller: _clinicController,
+                  enabled: !_isSaving,
+                  decoration: const InputDecoration(
+                    labelText: 'Клиника',
+                    prefixIcon: Icon(
+                      Icons.local_hospital_outlined,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                TextFormField(
+                  controller: _notesController,
+                  enabled: !_isSaving,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Заметки',
+                    prefixIcon: Icon(Icons.notes_outlined),
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving
+              ? null
+              : () {
+                  FocusScope.of(context).unfocus();
+                  Navigator.of(context).pop();
+                },
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _save,
+          child: _isSaving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                  ),
+                )
+              : const Text('Сохранить'),
+        ),
+      ],
     );
   }
 }
