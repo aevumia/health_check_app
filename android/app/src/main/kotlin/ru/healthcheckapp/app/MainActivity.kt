@@ -1,4 +1,4 @@
-package com.example.health_check
+﻿package ru.healthcheckapp.app
 
 import io.flutter.embedding.android.FlutterActivity
 
